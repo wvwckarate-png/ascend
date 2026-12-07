@@ -22,10 +22,14 @@ export async function GET(req: NextRequest) {
     const tempFolders = (topLevel || []).filter(item => item.name.startsWith('temp-'));
     const cutoff = Date.now() - 24 * 60 * 60 * 1000;
     const pathsToDelete: string[] = [];
+    // Never delete a folder a saved study guide still points at (older guides were saved before pictures were moved
+    // to a permanent folder).
+    const { data: guides } = await supabaseAdmin.from('study_guides').select('slide_image_paths');
+    const inUse = new Set((guides || []).flatMap(g => (Array.isArray(g.slide_image_paths) ? g.slide_image_paths : []) as string[]).map(u => (u.split('/slide-images/')[1] || '').split('/')[0]).filter(Boolean));
 
     for (const folder of tempFolders) {
       const timestamp = parseInt(folder.name.replace('temp-', ''), 10);
-      if (isNaN(timestamp) || timestamp > cutoff) continue;
+      if (isNaN(timestamp) || timestamp > cutoff || inUse.has(folder.name)) continue;
 
       const { data: files } = await supabaseAdmin.storage
         .from('slide-images')

@@ -14,6 +14,7 @@ node e2e/personalize.js    # theme picker, re-orderable class cards, old-exam up
 node e2e/today.js          # Today's Plan (ring + streak), grade targeting, class context from the general screen
 node e2e/loop.js           # drag preview, slimmer home page, weak-spot drill, after-exam follow-up
 node e2e/files.js          # exam page shelves (from class vs made by Ascend), made-from links, Library
+node e2e/slide-images.js   # REAL storage: saved guides keep slide pictures; clean-up spares them (throwaway data, removed after)
 node e2e/learn.js          # learning from the graded exam, the professor profile in later prompts, weak spots by topic
 node e2e/app.js            # reminders switch, photo + lecture-recording capture, install prompt
 node e2e/accounts.js       # People & sign-ins panel (mocked, never sends email), sign-in and set-password screens

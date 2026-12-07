@@ -456,16 +456,8 @@ function StudentStudyInner() {
   };
 
   const deleteGuide = async (id: string) => {
-    const { data: guide } = await supabase.from('study_guides').select('slide_image_paths').eq('id', id).single();
-    if (guide && guide.slide_image_paths && guide.slide_image_paths.length > 0) {
-      const pathsToDelete = guide.slide_image_paths.map((url: string) => {
-        const parts = url.split('/slide-images/');
-        return parts[1] || '';
-      }).filter(Boolean);
-      if (pathsToDelete.length > 0) {
-        await supabase.storage.from('slide-images').remove(pathsToDelete);
-      }
-    }
+    // Its slide pictures live in storage the browser can't change; the server removes them.
+    await fetch('/api/guide-images', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'delete', guideId: id }) }).catch(() => {});
     await supabase.from('tasks').delete().eq('resource_id', id).eq('resource_type', 'study_guide');
     const { error: guideError } = await supabase.from('study_guides').delete().eq('id', id);
     if (guideError) { console.error('Guide delete failed:', guideError.message); return; }
@@ -641,6 +633,15 @@ RULES:
     setSaving(true);
     try {
       const { data: insertedGuide } = await supabase.from('study_guides').insert({ student_id: studentId, title: guideName.trim(), content: studyGuide, source_filename: sourceFiles.join(', ') || 'Custom', folder_id: selectedFolderId || folderId || null, slide_image_paths: slideImagePaths, source_resource_ids: [...selectedIds] }).select().single();
+      // Move the slide pictures out of the temporary folder the nightly clean-up empties, so the saved guide keeps its figures.
+      if (insertedGuide?.id && slideImagePaths.length > 0) {
+        try {
+          const res = await fetch('/api/guide-images', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'keep', guideId: insertedGuide.id }) });
+          const kept = await res.json().catch(() => null);
+          if (res.ok && kept?.moved) { setStudyGuide(kept.content); setSlideImagePaths(kept.slide_image_paths); }
+          else if (!res.ok) console.error('Could not keep slide pictures:', kept?.error || res.status);
+        } catch (e) { console.error('Could not keep slide pictures:', e); }
+      }
       const today = new Date();
       await supabase.from('tasks').insert([1, 3, 7].map(days => ({ student_id: studentId, title: `Review: ${guideName.trim()}`, due_date: addDays(today, days), task_type: 'review', completed: false, resource_id: insertedGuide?.id || null, resource_type: 'study_guide' })));
       setSaved(true); setShowNamePrompt(false);
@@ -651,13 +652,8 @@ RULES:
 
   const cleanupTempImages = async () => {
     if (slideImagePaths.length === 0 || saved) return;
-    const pathsToDelete = slideImagePaths.map(url => {
-      const parts = url.split('/slide-images/');
-      return parts[1] || '';
-    }).filter(p => p.startsWith('temp-'));
-    if (pathsToDelete.length > 0) {
-      await supabase.storage.from('slide-images').remove(pathsToDelete);
-    }
+    // An unsaved guide's pictures: drop them now (the nightly clean-up would also remove them after a day).
+    fetch('/api/guide-images', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'discard', urls: slideImagePaths }) }).catch(() => {});
     setSlideImagePaths([]);
   };
 
