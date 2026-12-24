@@ -22,6 +22,7 @@ npx -y tsx e2e/unit/runway.test.ts     # the run-up to an exam: first pass, then
 npx -y tsx e2e/unit/insights.test.ts   # tidying what the exam debrief returns; topic labels
 npx -y tsx e2e/unit/reminder.test.ts   # what the daily reminder says
 npx -y tsx e2e/unit/plan.test.ts   # the plan / streak / grade-target rules on their own (no browser)
+npx -y tsx e2e/unit/fixes.test.ts  # v2.20.4: duplicates, species names, notation, recordings, slide pictures, cut-off guides, countdowns
 REAL_API=1 node e2e/export.js   # study guide Print / PDF (uses the real PDF route)
 ```
 

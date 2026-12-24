@@ -4,7 +4,7 @@ import { useState, useEffect, useRef } from 'react';
 import { useRouter, useParams } from 'next/navigation';
 import TabBar from '../../../components/TabBar';
 import { supabase } from '../../../../lib/supabase';
-import { localDateStr } from '../../../../lib/dates';
+import { createNudges } from '../../../../lib/examNudges';
 import { useStudent } from '../../../../lib/studentContext';
 import { GRADE_TARGETS, gradeTarget, percentToLetter } from '../../../../lib/gpa';
 import { ACCENT as color, ACCENT_LIGHT as light, alpha } from '../../../../lib/theme';
@@ -37,23 +37,6 @@ type Folder     = { id: string; name: string; exam_date: string | null; created_
 type ParsedExam = { name: string; date: string | null; };
 type Grade      = { id: string; category: string; item_name: string; score: number; max_score: number; };
 
-
-async function createNudges(examName: string, examDate: string, studentId: string) {
-  const exam  = new Date(examDate + 'T00:00:00');
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  const nudgeDays = [
-    { days: 14, label: `2 weeks until ${examName}` },
-    { days: 7,  label: `1 week until ${examName}` },
-    { days: 3,  label: `${examName} in 3 days` },
-    { days: 1,  label: `${examName} tomorrow` },
-  ];
-  const nudges = nudgeDays
-    .map(n => { const d = new Date(exam); d.setDate(exam.getDate() - n.days); return { date: d, label: n.label }; })
-    .filter(n => n.date >= today)
-    .map(n => ({ student_id: studentId, title: n.label, due_date: localDateStr(n.date), task_type: 'nudge', completed: false }));
-  if (nudges.length > 0) await supabase.from('tasks').insert(nudges);
-}
 
 export default function StudentClassBinder() {
   const me = useStudent();
@@ -161,7 +144,7 @@ export default function StudentClassBinder() {
     const { data } = await supabase.from('exam_folders').insert({ class_id: classId, name: newName.trim(), exam_date: newDate || null }).select().single();
     if (data) {
       setFolders(prev => sortedInsert(prev, [data]));
-      if (newDate) await createNudges(newName.trim(), newDate, studentId);
+      if (newDate) await createNudges(supabase, { examName: newName.trim(), examDate: newDate, studentId, folderId: data.id });
     }
     setNewName(''); setNewDate(''); setShowAdd(false); setSaving(false);
   };
@@ -200,8 +183,8 @@ export default function StudentClassBinder() {
       const { data } = await supabase.from('exam_folders').insert(parsedExams.map(e => ({ class_id: classId, name: e.name, exam_date: e.date || null }))).select();
       if (data) {
         setFolders(prev => sortedInsert(prev, data));
-        for (const exam of parsedExams) {
-          if (exam.date) await createNudges(exam.name, exam.date, studentId);
+        for (const f of data as Folder[]) {
+          if (f.exam_date) await createNudges(supabase, { examName: f.name, examDate: f.exam_date, studentId, folderId: f.id });
         }
       }
       setCreateDone(true);

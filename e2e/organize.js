@@ -69,7 +69,7 @@ h.run('organize', async () => {
     h.check(`${s}: failed grade save keeps the dialog open with an error`, /couldn't save that grade/i.test(await h.text(page)));
     await page.close();
     page = await mkB(); await h.go(page, `/${s}/classes/c1`); await h.clickText(page, '+ Add Folder', { tag: 'button' }); await h.sleep(300);
-    await h.setModalInput(page, 0, 'Midterm'); await h.setModalInput(page, 1, '2026-12-20'); await h.clickInModal(page, 'Create Folder', false); await h.sleep(900);
+    await h.setModalInput(page, 0, 'Midterm'); await h.setModalInput(page, 1, new Date(Date.now() + 40 * 864e5).toISOString().slice(0, 10)); await h.clickInModal(page, 'Create Folder', false); await h.sleep(900);
     h.check(`${s}: folder + countdown reminders created for this student`, page.t.writes.some(x => x.table === 'exam_folders' && x.method === 'POST' && x.body.name === 'Midterm') && page.t.writes.filter(x => x.table === 'tasks' && x.method === 'POST').flatMap(x => x.body).every(x => x.student_id === s) && page.t.writes.some(x => x.table === 'tasks'));
     await page.close();
     page = await mkB(); await h.go(page, `/${s}/classes/c1/f1`);
@@ -77,6 +77,9 @@ h.run('organize', async () => {
     await page.evaluate(() => { const el = [...document.querySelectorAll('div,span')].find(e => /^Dec 30$/.test(e.innerText?.trim()) && e.children.length === 0); el?.parentElement?.querySelector('button')?.click(); }); await h.sleep(300);
     await h.setInput(page, 'input[type=date]', '2027-01-15'); page.t.writes.length = 0; await h.clickText(page, 'Save', { tag: 'button', exact: true }); await h.sleep(800);
     h.check(`${s}: date change updates folder + this student's linked task`, page.t.writes.some(x => x.table === 'exam_folders' && x.body.exam_date === '2027-01-15') && page.t.writes.some(x => x.table === 'tasks' && x.query.includes('folder_id=eq.f1') && x.query.includes('student_id=eq.' + s)));
+    const tw = page.t.writes.filter(x => x.table === 'tasks'), made = tw.filter(x => x.method === 'POST').flatMap(x => x.body);
+    h.check(`${s}: the exam's own task moves but countdown reminders aren't dumped on exam day`, tw.some(x => x.method === 'PATCH' && x.query.includes('task_type=neq.nudge')));
+    h.check(`${s}: old countdown reminders are cleared and set again for the new date`, tw.some(x => x.method === 'DELETE' && x.query.includes('folder_id=eq.f1') && x.query.includes('task_type=eq.nudge')) && made.length > 0 && made.every(x => x.folder_id === 'f1' && x.due_date < '2027-01-15') && made.some(x => x.title === 'Exam 1 tomorrow' && x.due_date === '2027-01-14'), JSON.stringify(made));
     page.t.writes.length = 0;
     await page.evaluate(() => [...document.querySelectorAll('button')].find(b => b.innerText.trim() === '✕')?.click()); await h.sleep(900);
     h.check(`${s}: deleting a resource removes the row and the stored file`, page.t.writes.some(x => x.table === 'resources' && x.method === 'DELETE') && page.t.writes.some(x => x.table === 'storage' && x.method === 'DELETE'));

@@ -3,6 +3,8 @@ import Link from 'next/link';
 import { useState, useEffect, useRef, Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
 import TabBar from '../../components/TabBar';
+import { noTranscriptMessage, withoutTranscript } from '../../../lib/recordings';
+import { forgetClock, rememberClock, secondsLeft } from '../../../lib/examClock';
 import { supabase } from '../../../lib/supabase';
 import { localDateStr } from '../../../lib/dates';
 import { parseJSONArray } from '../../../lib/parseAI';
@@ -162,6 +164,8 @@ function StudentPracticeExamInner() {
   const [saving,          setSaving]          = useState(false);
   const [saveFlash,       setSaveFlash]       = useState(false);
   const [submitting,        setSubmitting]        = useState(false);
+  const [saveError,         setSaveError]         = useState('');
+  const unsavedExam = useRef<Record<string, unknown> | null>(null);   // a new exam whose first save failed; saved again on Save or Submit
   const [error,             setError]             = useState('');
   const [retryMissedLoading,  setRetryMissedLoading]  = useState(false);
   const [weakAreas,           setWeakAreas]           = useState<{ question: string; missCount: number }[]>([]);
@@ -189,13 +193,14 @@ function StudentPracticeExamInner() {
   // timers there) and it auto-submits at 0:00 instead of just stopping.
   const endAtRef = useRef<number | null>(null);
   const submitRef = useRef<() => void>(() => {});
+  const clockFor = useRef<string | null>(null);   // the exam whose remaining time is being remembered
   useEffect(() => {
     if (!timerRunning) { endAtRef.current = null; return; }
     if (endAtRef.current === null) endAtRef.current = Date.now() + timeLeft * 1000;
     const tick = () => {
       if (endAtRef.current === null) return;
       const remaining = Math.max(0, Math.round((endAtRef.current - Date.now()) / 1000));
-      setTimeLeft(remaining);
+      setTimeLeft(remaining); rememberClock(clockFor.current, remaining);
       if (remaining === 0) { endAtRef.current = null; setTimerRunning(false); submitRef.current(); }
     };
     const id = setInterval(tick, 500);
@@ -368,10 +373,13 @@ function StudentPracticeExamInner() {
         }
       }
 
+      const unheard = withoutTranscript(selResources, transcripts);
+      if (unheard.length > 0) { setError(noTranscriptMessage(unheard)); return; }
+
       // Library files are fetched by the server straight from storage (no download + re-upload through the browser,
       // which also avoids the ~4.5 MB request-size cap). Name-only stand-ins keep the file counts and labels below working.
       const storedResources = selResources
-        .filter(r => r.storage_url && r.file_type !== 'youtube')
+        .filter(r => r.storage_url && r.file_type !== 'youtube' && r.file_type !== 'audio')   // videos and recordings go as their transcript
         .map(r => ({ name: r.file_name, url: r.storage_url, oldExam: !!r.is_old_exam }));
       const fetchedFiles: File[] = storedResources.map(r => new File([], r.name));
       const renamedFiles = newFiles.map((f, i) => {
@@ -392,8 +400,9 @@ function StudentPracticeExamInner() {
       setQcNote(checked.report.summary);
       const parsed = parseJSONArray<Question>(checked.text);
       const title = examNameInput.trim() || topic.trim() || folderName || `Practice Exam — ${new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`;
-      const { data: examData } = await supabase.from('practice_exams').insert({ student_id: studentId, title, questions: parsed, responses: {}, status: 'in_progress', timer_seconds: timerEnabled ? timerMinutes * 60 : null, folder_id: selectedFolderId || folderId || null, source_resource_ids: [...selectedIds] }).select().single();
-      if (examData) { setExamId(examData.id); setActiveExam(examData); }
+      setExamId(null); setActiveExam(null); setSaveError('');   // never let answers land on the exam opened before this one
+      unsavedExam.current = { student_id: studentId, title, questions: parsed, responses: {}, status: 'in_progress', timer_seconds: timerEnabled ? timerMinutes * 60 : null, folder_id: selectedFolderId || folderId || null, source_resource_ids: [...selectedIds] };
+      if (!await saveNewExam({})) setSaveError('This exam isn’t saved yet. You can keep answering; it will try again when you tap Save Progress or Submit.');
       setExamTitle(title); setQuestions(parsed); setResponses({}); setReviewed(new Set()); setShowExplanation(new Set());
       if (timerEnabled) { setTimeLeft(timerMinutes * 60); setTimerRunning(true); }
       setScreen('exam');
@@ -401,24 +410,43 @@ function StudentPracticeExamInner() {
     finally { setGenerating(false); }
   };
 
+  const saveNewExam = async (answers: Record<number, string>): Promise<PastExam | null> => {
+    if (!unsavedExam.current) return null;
+    const { data, error: insertError } = await supabase.from('practice_exams').insert({ ...unsavedExam.current, responses: answers }).select().single();
+    if (insertError || !data) { console.error('Exam save failed:', insertError?.message); return null; }
+    unsavedExam.current = null;
+    setExamId(data.id); setActiveExam(data);
+    return data;
+  };
+
   const saveProgress = async () => {
-    if (!examId) return;
     setSaving(true);
-    await supabase.from('practice_exams').update({ responses: Object.fromEntries(Object.entries(responses)) }).eq('id', examId);
-    setSaving(false); setSaveFlash(true); setTimeout(() => setSaveFlash(false), 1500);
+    const failed = examId
+      ? !!(await supabase.from('practice_exams').update({ responses: Object.fromEntries(Object.entries(responses)) }).eq('id', examId)).error
+      : !await saveNewExam(responses);
+    setSaving(false);
+    if (failed) { setSaveError('Your answers aren’t saved yet. Check your connection and tap Save Progress again.'); return; }
+    setSaveError(''); setSaveFlash(true); setTimeout(() => setSaveFlash(false), 1500);
   };
 
   const submitExam = async () => {
-    if (!examId) return;
-    setSubmitting(true); setTimerRunning(false);
+    if (submitting) return;
+    const clockWasOn = timerRunning && timeLeft > 1;
+    setSubmitting(true); setTimerRunning(false); setSaveError('');
+    // Nothing is lost if saving fails: the answers stay on screen and the student can submit again.
+    const notSaved = () => { setSubmitting(false); if (clockWasOn) setTimerRunning(true); setSaveError('Your exam couldn’t be submitted. Your answers are still here: check your connection and tap Submit again.'); };
+    const row = examId ? { id: examId, folder_id: activeExam?.folder_id } : await saveNewExam(responses);
+    if (!row) { notSaved(); return; }
     let correct = 0; let objTotal = 0;
     questions.forEach((q, i) => { if (q.type === 'mc' || q.type === 'tf') { objTotal++; if ((responses[i] || '') === q.answer) correct++; } });
     const scoreVal = objTotal > 0 ? Math.round((correct / objTotal) * 100) : null;
-    await supabase.from('practice_exams').update({ responses: Object.fromEntries(Object.entries(responses)), score: scoreVal, status: 'completed', completed_at: new Date().toISOString() }).eq('id', examId);
+    const { error: submitError } = await supabase.from('practice_exams').update({ responses: Object.fromEntries(Object.entries(responses)), score: scoreVal, status: 'completed', completed_at: new Date().toISOString() }).eq('id', row.id);
+    if (submitError) { console.error('Exam submit failed:', submitError.message); notSaved(); return; }
+    forgetClock(row.id);
     const items = questions.map((q, i) => {
       let isCorrect: boolean | null = null;
       if (q.type === 'mc' || q.type === 'tf') isCorrect = (responses[i] || '') === q.answer;
-      return { exam_id: examId, student_id: studentId, folder_id: activeExam?.folder_id || null, question_index: i, question_type: q.type, question_text: q.question, is_correct: isCorrect, topic: (q as { topic?: string }).topic || null };
+      return { exam_id: row.id, student_id: studentId, folder_id: row.folder_id || null, question_index: i, question_type: q.type, question_text: q.question, is_correct: isCorrect, topic: (q as { topic?: string }).topic || null };
     });
     const { error: itemsError } = await supabase.from('practice_exam_items').insert(items);
     if (itemsError) console.error('practice_exam_items insert error:', itemsError);
@@ -428,14 +456,14 @@ function StudentPracticeExamInner() {
   };
 
   const openExam = (exam: PastExam) => {
-    setQcNote('');
+    setQcNote(''); setSaveError(''); unsavedExam.current = null;
     setActiveExam(exam); setExamId(exam.id); setExamTitle(exam.title);
     setQuestions(exam.questions);
     const resp: Record<number, string> = {};
     Object.entries(exam.responses || {}).forEach(([k, v]) => { resp[parseInt(k)] = v; });
     setResponses(resp); setReviewed(new Set()); setShowExplanation(new Set()); setScheduleReview(false); setReviewScheduled(false);
     if (exam.status === 'completed') { setScreen('results'); }
-    else { if (exam.timer_seconds) { setTimeLeft(exam.timer_seconds); setTimerRunning(true); } setScreen('exam'); }
+    else { if (exam.timer_seconds) { setTimeLeft(secondsLeft(exam.id, exam.timer_seconds)); setTimerRunning(true); } setScreen('exam'); }
   };
 
   // `target` is passed from the history list, where examId/activeExam state isn't set yet.
@@ -444,6 +472,7 @@ function StudentPracticeExamInner() {
     const exam = target ?? activeExam;
     const id = target?.id ?? examId;
     if (!id) return;
+    forgetClock(id); setSaveError(''); unsavedExam.current = null;
     await supabase.from('practice_exams').update({ responses: {}, score: null, status: 'in_progress', completed_at: null }).eq('id', id);
     await supabase.from('practice_exam_items').delete().eq('exam_id', id);
     if (target) { setExamId(target.id); setExamTitle(target.title); setQuestions(target.questions); }
@@ -541,7 +570,7 @@ function StudentPracticeExamInner() {
     finally { setRetryMissedLoading(false); }
   };
 
-  useEffect(() => { submitRef.current = submitExam; });
+  useEffect(() => { submitRef.current = submitExam; clockFor.current = examId; });
 
   const objQuestions  = questions.filter(q => q.type === 'mc' || q.type === 'tf');
   const correctCount  = objQuestions.filter(q => { const i = questions.indexOf(q); return (responses[i] || '') === q.answer; }).length;
@@ -1039,6 +1068,7 @@ function StudentPracticeExamInner() {
             <div style={{ fontSize: 13, color: '#9E9BB0', marginBottom: 14, textAlign: 'center' }}>
               {Object.keys(responses).length} of {questions.length} questions answered
             </div>
+            {saveError && <div role="alert" style={{ background: '#FDF2F2', color: '#A05050', borderRadius: 12, padding: '10px 14px', marginBottom: 12, fontSize: 12, fontWeight: 700, lineHeight: 1.5 }}>{saveError}</div>}
             <button onClick={submitExam} disabled={submitting} style={{ width: '100%', padding: '14px', borderRadius: 14, border: 'none', background: 'var(--accent-gradient)', color: 'white', fontSize: 14, fontWeight: 800, cursor: 'pointer', fontFamily: 'var(--font-jakarta)', opacity: submitting ? 0.7 : 1 }}>
               {submitting ? 'Submitting...' : 'Submit Exam'}
             </button>

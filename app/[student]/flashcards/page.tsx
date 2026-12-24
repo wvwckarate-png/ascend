@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { useState, useEffect, useRef, Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
 import TabBar from '../../components/TabBar';
+import { noTranscriptMessage, withoutTranscript } from '../../../lib/recordings';
 import { supabase } from '../../../lib/supabase';
 import { localDateStr } from '../../../lib/dates';
 import { parseJSONArray } from '../../../lib/parseAI';
@@ -711,10 +712,13 @@ function StudentFlashcardsInner() {
         }
       }
 
+      const unheard = withoutTranscript(selectedResources, transcripts);
+      if (unheard.length > 0) { setError(noTranscriptMessage(unheard)); return; }
+
       // Library files are fetched by the server straight from storage (no download + re-upload through the browser,
       // which also avoids the ~4.5 MB request-size cap). Name-only stand-ins keep the file counts and labels below working.
       const storedResources = selectedResources
-        .filter(r => r.storage_url && r.file_type !== 'youtube')
+        .filter(r => r.storage_url && r.file_type !== 'youtube' && r.file_type !== 'audio')   // videos and recordings go as their transcript
         .map(r => ({ name: r.file_name, url: r.storage_url, oldExam: !!r.is_old_exam }));
       const fetchedFiles: File[] = storedResources.map(r => new File([], r.name));
       const renamedFiles = newFiles.map((f, i) => {
@@ -770,12 +774,19 @@ function StudentFlashcardsInner() {
 
   const saveDeck = async () => {
     if (!deckName.trim() || saved) return;
-    setSaving(true);
+    setSaving(true); setError('');
     try {
-      const { data: deck } = await supabase.from('flashcard_decks').insert({ student_id: studentId, title: deckName.trim(), card_count: cards.length, folder_id: selectedFolderId || folderId || null, source_resource_ids: [...selectedIds] }).select().single();
-      if (deck) {
+      const { data: deck, error: deckError } = await supabase.from('flashcard_decks').insert({ student_id: studentId, title: deckName.trim(), card_count: cards.length, folder_id: selectedFolderId || folderId || null, source_resource_ids: [...selectedIds] }).select().single();
+      if (deckError || !deck) throw new Error(deckError?.message || 'Deck not saved');
+      {
+        const { data: rows, error: cardsError } = await supabase.from('flashcard_cards').insert(cards.map((c, i) => ({ deck_id: deck.id, front: c.front, back: c.back, position: i, topic: (c as { topic?: string }).topic || null }))).select('id, position');
+        if (cardsError || !rows) { await supabase.from('flashcard_decks').delete().eq('id', deck.id); throw new Error(cardsError?.message || 'Cards not saved'); }   // no empty deck left behind
         setSavedDeckId(deck.id);
-        await supabase.from('flashcard_cards').insert(cards.map((c, i) => ({ deck_id: deck.id, front: c.front, back: c.back, position: i, topic: (c as { topic?: string }).topic || null })));
+        // The cards on screen take on their saved ids, so studying them counts from now on, and so do ratings already given.
+        const idAt = new Map(rows.map(r => [r.position as number, r.id as string]));
+        const savedAs = new Map(cards.map((c, i) => [c, { ...c, id: idAt.get(i), deck_id: deck.id } as Card]));
+        setCards(prev => prev.map(c => savedAs.get(c) ?? c)); setQueue(prev => prev.map(c => savedAs.get(c) ?? c));
+        Object.entries(ratings).forEach(([i, r]) => { const id = idAt.get(Number(i)); if (id) recordRating(id, deck.id, r === 1); });
         setDecks(prev => [deck, ...prev]);
         if (scheduleReview) {
           const today = new Date();
@@ -789,7 +800,7 @@ function StudentFlashcardsInner() {
         }
         setSaved(true); setShowSave(false);
       }
-    } catch { setError('Could not save deck.'); }
+    } catch (e) { console.error('Deck save failed:', e); setError('Your deck is not saved yet. Check your connection and tap Save Deck again.'); }
     finally { setSaving(false); }
   };
 
@@ -834,8 +845,10 @@ function StudentFlashcardsInner() {
     if (!card) return;
     const ratedDeck = card.deck_id || savedDeckId;   // a weak-spot drill mixes cards from several decks
     if (card.id && ratedDeck) recordRating(card.id, ratedDeck, correct);
-    setRatings(r => ({ ...r, [qi]: correct ? 1 : 0 }));
-    if (mode === 'smart') { const nq = requeue(queue, qi, correct); if (nq.length === 0) { setScreen('done'); return; } setQueue(nq); setFlipped(false); } else { next(); }
+    // Kept per card (its place in the deck). In smart mode a missed card comes back until it's known, so a miss is remembered.
+    const at = cards.indexOf(card);
+    setRatings(r => ({ ...r, [at]: mode === 'smart' && r[at] === 0 ? 0 : correct ? 1 : 0 }));
+    if (mode === 'smart') { const nq = requeue(queue, qi, correct); if (nq.length === 0) { setScreen('done'); return; } setQueue(nq); setQi(i => Math.min(i, nq.length - 1)); setFlipped(false); } else { next(); }
   };
   const restart = () => { setQueue([...cards]); setQi(0); setFlipped(false); setRatings({}); setScreen('study'); };
 
@@ -1420,6 +1433,7 @@ function StudentFlashcardsInner() {
                 </div>
                 <span style={{ fontSize: 11, fontWeight: 700, color: scheduleReview ? color : '#9E9BB0' }}>Add to review schedule (Day +1, +3, +7)</span>
               </div>
+              {error && <div role="alert" style={{ background: '#FDF2F2', color: '#A05050', borderRadius: 10, padding: '9px 12px', marginBottom: 10, fontSize: 12, fontWeight: 700, lineHeight: 1.5 }}>{error}</div>}
               <button onClick={saveDeck} disabled={!deckName.trim() || saving} style={{ width: '100%', padding: '10px', borderRadius: 10, border: 'none', background: color, color: 'white', fontSize: 13, fontWeight: 700, cursor: 'pointer', fontFamily: 'var(--font-jakarta)', opacity: !deckName.trim() ? 0.4 : 1 }}>
                 {saving ? 'Saving...' : 'Save Deck'}
               </button>
@@ -1616,6 +1630,7 @@ function StudentFlashcardsInner() {
                 </div>
                 <span style={{ fontSize: 11, fontWeight: 700, color: scheduleReview ? color : '#9E9BB0' }}>Add to review schedule (Day +1, +3, +7)</span>
               </div>
+              {error && <div role="alert" style={{ background: '#FDF2F2', color: '#A05050', borderRadius: 10, padding: '9px 12px', marginBottom: 10, fontSize: 12, fontWeight: 700, lineHeight: 1.5 }}>{error}</div>}
               <button onClick={saveDeck} disabled={!deckName.trim() || saving} style={{ width: '100%', padding: '11px', borderRadius: 10, border: 'none', background: color, color: 'white', fontSize: 13, fontWeight: 700, cursor: 'pointer', fontFamily: 'var(--font-jakarta)', opacity: !deckName.trim() ? 0.4 : 1 }}>
                 {saving ? 'Saving...' : 'Save Deck'}
               </button>

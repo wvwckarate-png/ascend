@@ -50,7 +50,8 @@ export async function POST(req: NextRequest) {
     for (const url of urls) {
       const from = nameOf(url);
       if (!isTemp(from)) { kept.push(url); continue; }                         // already permanent
-      const to = `guides/${guideId}/${from.split('/')[1]}`;
+      // Keep each deck's folder name in the file name: PowerPoint calls the first picture in every deck "image1".
+      const to = `guides/${guideId}/${from.replace('/', '-')}`;
       const { error } = await supabaseAdmin.storage.from(BUCKET).move(from, to);
       if (error && !/exists/i.test(error.message)) { missing++; kept.push(url); continue; }  // already gone: nothing to save
       const next = supabaseAdmin.storage.from(BUCKET).getPublicUrl(to).data.publicUrl;

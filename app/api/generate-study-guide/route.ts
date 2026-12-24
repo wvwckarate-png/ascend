@@ -41,10 +41,11 @@ export async function POST(req: NextRequest) {
     // material is cache-marked so the quality checks that follow read it at a fraction of the cost.
     const materials = await buildMaterials(formData, { slideImages: !isJsonKind, cache: pipeline });
 
+    // Everything the student picked was unreadable: say so rather than writing something from no material at all.
+    if (materials.content.length === 0 && materials.failed.length > 0) {
+      return NextResponse.json({ error: `Could not read ${materials.failed.join(', ')}. Try re-uploading the file.` }, { status: 422 });
+    }
     if (materials.content.length === 0 && !customPrompt) {
-      if (materials.failed.length > 0) {
-        return NextResponse.json({ error: `Could not read ${materials.failed.join(', ')}. Try re-uploading the file.` }, { status: 422 });
-      }
       return NextResponse.json({ error: 'No files, transcripts, or prompt provided' }, { status: 400 });
     }
 
@@ -82,7 +83,7 @@ Format with clear markdown headers.`;
           const anthropicResponse = await fetch('https://api.anthropic.com/v1/messages', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'x-api-key': process.env.ANTHROPIC_API_KEY!, 'anthropic-version': '2023-06-01' },
-            body: JSON.stringify({ model: CLAUDE_MODEL, max_tokens: 8000, stream: true, messages: [{ role: 'user', content: messageContent }] }),
+            body: JSON.stringify({ model: CLAUDE_MODEL, max_tokens: 16000, stream: true, messages: [{ role: 'user', content: messageContent }] }),
           });
 
           if (!anthropicResponse.ok || !anthropicResponse.body) {
@@ -94,6 +95,7 @@ Format with clear markdown headers.`;
           const reader = anthropicResponse.body.getReader();
           const decoder = new TextDecoder();
           let buffer = '';
+          let stopReason = '';
 
           while (true) {
             const { done, value } = await reader.read();
@@ -109,6 +111,8 @@ Format with clear markdown headers.`;
                 const parsed = JSON.parse(data);
                 if (parsed.type === 'content_block_delta' && parsed.delta?.type === 'text_delta') {
                   controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: 'delta', text: parsed.delta.text })}\n\n`));
+                } else if (parsed.type === 'message_delta' && parsed.delta?.stop_reason) {
+                  stopReason = parsed.delta.stop_reason;
                 } else if (parsed.type === 'error') {
                   controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: 'error', message: parsed.error?.message || 'Anthropic API error' })}\n\n`));
                 }
@@ -116,7 +120,7 @@ Format with clear markdown headers.`;
             }
           }
 
-          controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: 'done' })}\n\n`));
+          controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: 'done', cutOff: stopReason === 'max_tokens' || !stopReason })}\n\n`));
           controller.close();
         } catch (err) {
           console.error('Stream error:', err);

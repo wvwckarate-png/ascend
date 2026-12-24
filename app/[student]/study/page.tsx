@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { useState, useRef, useEffect, Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
 import ReactMarkdown from 'react-markdown';
+import { noTranscriptMessage, withoutTranscript } from '../../../lib/recordings';
 import { supabase } from '../../../lib/supabase';
 import { localDateStr } from '../../../lib/dates';
 import TabBar from '../../components/TabBar';
@@ -577,10 +578,13 @@ RULES:
             .map(r => ({ name: r.file_name, text: r.transcript, kind: r.file_type, oldExam: !!r.is_old_exam }));
         }
       }
+      const unheard = withoutTranscript(selectedResources, transcripts);
+      if (unheard.length > 0) { setError(noTranscriptMessage(unheard)); return; }
+
       // Library files are fetched by the server straight from storage (no download + re-upload through the browser,
       // which also avoids the ~4.5 MB request-size cap). Name-only stand-ins keep the file counts and labels below working.
       const storedResources = selectedResources
-        .filter(r => r.storage_url && r.file_type !== 'youtube')
+        .filter(r => r.storage_url && r.file_type !== 'youtube' && r.file_type !== 'audio')   // videos and recordings go as their transcript
         .map(r => ({ name: r.file_name, url: r.storage_url, oldExam: !!r.is_old_exam }));
       const fetchedFiles: File[] = storedResources.map(r => new File([], r.name));
       const renamedFiles = newFiles.map((f, i) => {
@@ -630,11 +634,12 @@ RULES:
 
   const handleSave = async () => {
     if (!guideName.trim()) return;
-    setSaving(true);
+    setSaving(true); setError('');
     try {
-      const { data: insertedGuide } = await supabase.from('study_guides').insert({ student_id: studentId, title: guideName.trim(), content: studyGuide, source_filename: sourceFiles.join(', ') || 'Custom', folder_id: selectedFolderId || folderId || null, slide_image_paths: slideImagePaths, source_resource_ids: [...selectedIds] }).select().single();
+      const { data: insertedGuide, error: saveError } = await supabase.from('study_guides').insert({ student_id: studentId, title: guideName.trim(), content: studyGuide, source_filename: sourceFiles.join(', ') || 'Custom', folder_id: selectedFolderId || folderId || null, slide_image_paths: slideImagePaths, source_resource_ids: [...selectedIds] }).select().single();
+      if (saveError || !insertedGuide) throw new Error(saveError?.message || 'Guide not saved');
       // Move the slide pictures out of the temporary folder the nightly clean-up empties, so the saved guide keeps its figures.
-      if (insertedGuide?.id && slideImagePaths.length > 0) {
+      if (slideImagePaths.length > 0) {
         try {
           const res = await fetch('/api/guide-images', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'keep', guideId: insertedGuide.id }) });
           const kept = await res.json().catch(() => null);
@@ -643,10 +648,10 @@ RULES:
         } catch (e) { console.error('Could not keep slide pictures:', e); }
       }
       const today = new Date();
-      await supabase.from('tasks').insert([1, 3, 7].map(days => ({ student_id: studentId, title: `Review: ${guideName.trim()}`, due_date: addDays(today, days), task_type: 'review', completed: false, resource_id: insertedGuide?.id || null, resource_type: 'study_guide' })));
+      await supabase.from('tasks').insert([1, 3, 7].map(days => ({ student_id: studentId, title: `Review: ${guideName.trim()}`, due_date: addDays(today, days), task_type: 'review', completed: false, resource_id: insertedGuide.id, resource_type: 'study_guide' })));
       setSaved(true); setShowNamePrompt(false);
       loadHistory();
-    } catch { setError('Could not save. Please try again.'); }
+    } catch (e) { console.error('Guide save failed:', e); setError('Your guide is not saved yet. Check your connection and tap Save again.'); }
     finally { setSaving(false); }
   };
 
@@ -1046,6 +1051,7 @@ RULES:
               <div style={{ background: light, borderRadius: 14, padding: '18px', marginBottom: 20 }}>
                 <div style={{ fontSize: 13, fontWeight: 700, color, marginBottom: 10 }}>Name this study guide</div>
                 <input type="text" value={guideName} onChange={e => setGuideName(e.target.value)} placeholder='e.g. "AP Bio — Cell Respiration"' style={{ width: '100%', padding: '10px 13px', border: `1.5px solid ${color}`, borderRadius: 10, fontFamily: 'var(--font-jakarta)', fontSize: 13, color: '#1D1B26', background: '#FFFFFF', outline: 'none', marginBottom: 10 }} />
+                {error && <div role="alert" style={{ background: '#FDF2F2', color: '#A05050', borderRadius: 10, padding: '9px 12px', marginBottom: 10, fontSize: 12, fontWeight: 700, lineHeight: 1.5 }}>{error}</div>}
                 <button onClick={handleSave} disabled={!guideName.trim() || saving} style={{ width: '100%', padding: '11px', borderRadius: 11, border: 'none', background: 'var(--accent-gradient)', color: 'white', fontSize: 13, fontWeight: 800, cursor: 'pointer', fontFamily: 'var(--font-jakarta)', opacity: !guideName.trim() || saving ? 0.4 : 1 }}>
                   {saving ? 'Saving...' : 'Save to Ascend'}
                 </button>

@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { useState, useEffect, useRef } from 'react';
 import { useRouter, useParams } from 'next/navigation';
 import TabBar from '../../../../components/TabBar';
+import { moveNudges } from '../../../../../lib/examNudges';
 import { supabase } from '../../../../../lib/supabase';
 import { Shelf, FileCard, MadeCard, paperButton, madeButton, kindName, PAPER } from '../../../../components/ResourceLooks';
 import { noteRecent } from '../../../../../lib/recent';
@@ -252,6 +253,7 @@ export default function StudentBinder() {
   const [newDate,       setNewDate]       = useState('');
   const [savingDate,    setSavingDate]    = useState(false);
   const [dateSaved,     setDateSaved]     = useState(false);
+  const [dateError,     setDateError]     = useState('');
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -316,10 +318,14 @@ export default function StudentBinder() {
     const dateToSave = newDate || null;
 
     // Update exam_folders
-    await supabase.from('exam_folders').update({ exam_date: dateToSave }).eq('id', folderId);
+    const { error: dateSaveError } = await supabase.from('exam_folders').update({ exam_date: dateToSave }).eq('id', folderId);
+    if (dateSaveError) { console.error('Exam date save failed:', dateSaveError.message); setDateError('Couldn’t save the new date. Please try again.'); setSavingDate(false); return; }
+    setDateError('');
 
     // Update linked calendar task via folder_id
-    await supabase.from('tasks').update({ due_date: dateToSave }).eq('folder_id', folderId).eq('student_id', studentId);
+    await supabase.from('tasks').update({ due_date: dateToSave }).eq('folder_id', folderId).eq('student_id', studentId).neq('task_type', 'nudge');
+    // Countdown reminders each sit on their own day before the exam, so they are set again for the new date.
+    if (dateToSave !== folder.exam_date) await moveNudges(supabase, { examName: folder.name, oldDate: folder.exam_date, newDate: dateToSave, studentId, folderId });
 
     setFolder(prev => prev ? { ...prev, exam_date: dateToSave } : prev);
     setSavingDate(false);
@@ -600,6 +606,7 @@ export default function StudentBinder() {
                           {savingDate ? 'Saving...' : 'Save'}
                         </button>
                       </div>
+                      {dateError && <div role="alert" style={{ fontSize: 11, fontWeight: 700, color: '#C47878' }}>{dateError}</div>}
                     </div>
                   ) : (
                     <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 6 }}>

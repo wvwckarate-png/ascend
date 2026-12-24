@@ -28,7 +28,9 @@ export function normalizeQuestion(raw: unknown): ExamQuestion | null {
     let opts: string[] = [];
     if (Array.isArray(r.options)) opts = r.options.map(o => str(o));
     else if (r.options && typeof r.options === 'object') opts = LETTERS.map(L => str((r.options as Record<string, unknown>)[L]));
-    opts = opts.map(o => o.replace(/^\(?[A-Da-d][).:]\s+/, '').trim());           // "A) text" -> "text"
+    // "A) text" -> "text". "C. difficile" is a species, not a label: "A." and "A:" only count when all four options have them.
+    const allLabelled = opts.length === 4 && opts.every((o, i) => new RegExp(`^\\(?${LETTERS[i]}[).:]\\s+`, 'i').test(o));
+    opts = opts.map(o => o.replace(allLabelled ? /^\(?[A-Da-d][).:]\s+/ : /^\(?[A-Da-d]\)\s+/, '').trim());
     if (opts.length !== 4) return null;
     const m = str(r.answer, 40).match(/^\(?([A-Da-d])\b/);
     const answer = m ? m[1].toUpperCase() : '';
@@ -95,10 +97,25 @@ const STOP = new Set(['the', 'and', 'for', 'are', 'was', 'were', 'which', 'what'
 function tokens(s: string): Set<string> {
   return new Set(s.toLowerCase().replace(/[^a-z0-9\s]/g, ' ').split(/\s+/).filter(w => w.length > 2 && !STOP.has(w)));
 }
+// The small print that makes two look-alike questions different: numbers ("0.1 M" / "0.01 M") and short names ("Na" / "Mg",
+// "Type I" / "Type II"). Everyday little words don't count, unless capitalised mid-sentence ("As", "In" are elements).
+const LITTLE = new Set(['a', 'an', 'as', 'at', 'be', 'by', 'do', 'he', 'if', 'in', 'is', 'it', 'me', 'my', 'no', 'of', 'on', 'or', 'so', 'to', 'up', 'us', 'we', 's', 't']);
+function smallPrint(text: string): string {
+  const out = new Set<string>();
+  for (const m of text.matchAll(/[\p{L}\p{N}]+/gu)) {
+    const w = m[0], low = w.toLowerCase(), before = text.slice(0, m.index);
+    const number = /\p{N}/u.test(w);
+    if (!number && w.length > 2) continue;
+    if (!number && LITTLE.has(low) && (w === low || /(^|[.?!:]\s*)$/.test(before))) continue;
+    out.add((number && /(^|[^\p{L}\p{N}])[-−]$/u.test(before) ? '-' : '') + low);
+  }
+  return [...out].sort().join(' ');
+}
 export function similarity(a: string, b: string): number {
   const A = tokens(a), B = tokens(b);
   // Too few meaningful words to judge by overlap ("Question 3?" vs "Question 4?"): only an exact repeat counts.
   if (A.size < 4 || B.size < 4) return a.trim().toLowerCase().replace(/\s+/g, ' ') === b.trim().toLowerCase().replace(/\s+/g, ' ') && a.trim() !== '' ? 1 : 0;
+  if (smallPrint(a) !== smallPrint(b)) return 0;
   let inter = 0; A.forEach(w => { if (B.has(w)) inter++; });
   return inter / (A.size + B.size - inter);
 }

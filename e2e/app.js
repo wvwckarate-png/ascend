@@ -38,6 +38,15 @@ h.run('app', async () => {
     await h.sleep(1500); h.check(`${s}: photo capture leaves no errors`, !(await page.$('[data-capture]')) && page.t.errors.length === 0, page.t.errors.join('|'));
     await page.close();
 
+    // ── one photo fails: it stays, ready to try again; the saved ones go ──
+    page = await h.newPage({ width: 430, height: 1000 }); mocks(page, s); await h.go(page, `/${s}`, 1500); await plus(page); await h.sleep(400);
+    await page.click('[data-capture-open="photo"]'); await h.sleep(700);
+    await (await page.$('[data-capture] input[type=file]')).uploadFile(img('p1.png'), img('p2.png'), img('p3.png')); await h.sleep(400);
+    let saves = 0; page.t.failWrites.resources = () => ++saves === 2;
+    await page.evaluate(() => [...document.querySelectorAll('[data-capture] button')].find(b => /^Save 3 photos$/.test(b.innerText)).click()); await h.sleep(2500);
+    h.check(`${s}: only the photo that failed is kept, with a way to retry`, (await page.$$('[data-capture] img')).length === 1 && /1 of 3 couldn.t be saved/.test(await h.text(page)) && /Save 1 photo/.test(await h.text(page)));
+    await page.close();
+
     // ── from an exam page: lands on the grey shelf ──
     page = await h.newPage({ width: 430, height: 1200 }); mocks(page, s); await h.go(page, `/${s}/classes/c1/f-old`, 1300);
     await page.click('[data-shelf="class"] [data-capture-open="photo"]'); await h.sleep(600);

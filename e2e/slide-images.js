@@ -24,7 +24,7 @@ const put = async name => { await B.upload(name, JPG, { contentType: 'image/jpeg
     ok('another student cannot touch this guide', (await call(brynne, { action: 'keep', guideId: g.id })).status === 403 && (await call(brynne, { action: 'delete', guideId: g.id })).status === 403 && await exists(`${tf}/slide1_image1.jpg`));
     const k = await call(parent, { action: 'keep', guideId: g.id });
     const { data: after } = await admin.from('study_guides').select('content, slide_image_paths').eq('id', g.id).single();
-    const perm = [`guides/${g.id}/slide1_image1.jpg`, `guides/${g.id}/slide2_image1.jpg`]; files.push(...perm);
+    const perm = [`guides/${g.id}/${tf}-slide1_image1.jpg`, `guides/${g.id}/${tf}-slide2_image1.jpg`]; files.push(...perm);
     ok('saving moves the pictures to a permanent folder', k.status === 200 && k.body.moved === 2 && await exists(perm[0]) && await exists(perm[1]) && !(await exists(`${tf}/slide1_image1.jpg`)), k);
     ok('the saved guide now points at the permanent pictures, everywhere they appear', !after.content.includes('temp-') && (after.content.match(/\/guides\//g) || []).length === 3 && after.slide_image_paths.every(u => u.includes(`/guides/${g.id}/`)), after);
     const r = await fetch(after.slide_image_paths[0]); ok('the moved picture loads by its link', r.ok && (r.headers.get('content-type') || '').includes('image'), r.status);

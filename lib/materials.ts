@@ -1,5 +1,6 @@
 // Turns what a student uploaded (library files, transcripts, files attached in the generator) into the content blocks
 // Claude reads. Shared by the generate route and the quality-check route so both see exactly the same material.
+import { isAudioFile } from './recordings';
 import { writeFile, unlink } from 'fs/promises';
 import { tmpdir } from 'os';
 import { join } from 'path';
@@ -37,7 +38,7 @@ async function compressAndUploadImage(imageBuffer: Buffer, filename: string, gui
     const sharp = await getSharp();
     if (!sharp) return null; // slide images are a bonus; the guide is still generated from the slide text
     const compressed = await sharp(imageBuffer).resize({ width: 1200, withoutEnlargement: true }).jpeg({ quality: 80 }).toBuffer();
-    const storagePath = `${guideId}/${filename.replace(/\.[^.]+$/, '')}.jpg`;
+    const storagePath = `${guideId}/${filename.replace(/\.([^.]+)$/, '-$1')}.jpg`;   // keep the type: a deck can hold both image1.png and image1.jpeg
     const { error } = await supabaseAdmin.storage.from('slide-images').upload(storagePath, compressed, { contentType: 'image/jpeg', upsert: true });
     if (error) { console.error('Storage upload error:', error); return null; }
     return supabaseAdmin.storage.from('slide-images').getPublicUrl(storagePath).data.publicUrl;
@@ -144,11 +145,17 @@ export async function buildMaterials(formData: FormData, opts: { slideImages: bo
 
   let storedList: StoredRef[] = [];
   try { storedList = JSON.parse((formData.get('resources') as string | null) || '[]'); } catch { storedList = []; }
-  const stored = await fetchStoredResources(Array.isArray(storedList) ? storedList.slice(0, 20) : []);
-  const allFiles = [...stored.files, ...uploaded];
-
   let transcripts: { name: string; text: string; kind?: string; oldExam?: boolean }[] = [];
   try { transcripts = JSON.parse((formData.get('transcripts') as string | null) || '[]'); } catch { transcripts = []; }
+
+  // A recording is used through its transcript. The sound file itself must never be sent: Claude would be handed audio
+  // labelled as a PDF and refuse the whole request.
+  const isRecording = (r: StoredRef) => { try { return isAudioFile(new URL(r.url).pathname); } catch { return false; } };
+  const picked = Array.isArray(storedList) ? storedList : [];
+  const heard = new Set(transcripts.filter(t => t.text).map(t => t.name));
+  const stored = await fetchStoredResources(picked.filter(r => !isRecording(r)).slice(0, 20));
+  stored.failed.push(...picked.filter(r => isRecording(r) && !heard.has(r.name)).map(r => r.name), ...uploaded.filter(f => isAudioFile(f.name, f.type)).map(f => f.name));
+  const allFiles = [...stored.files, ...uploaded.filter(f => !isAudioFile(f.name, f.type))];
 
   const content: ContentBlock[] = [];
   const slideImagePaths: string[] = [];

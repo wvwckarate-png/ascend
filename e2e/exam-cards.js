@@ -63,6 +63,17 @@ h.run('exam-cards', async () => {
     h.check(`${s}: deleting an exam removes items + review tasks first`, page.t.writes.filter(x => x.method === 'DELETE').map(x => x.table).join(',') === 'practice_exam_items,tasks,practice_exams');
     await page.close();
 
+    // leaving a timed exam and coming back carries on from the time left
+    page = await mk({ timer_seconds: 600 }); await h.go(page, `/${s}/practice-exam`); await h.clickButton(page, /continue|resume/); await h.sleep(4500);
+    await h.go(page, `/${s}/practice-exam`); await h.clickButton(page, /continue|resume/); await h.sleep(900);
+    t = await h.text(page); h.check(`${s}: reopening a timed exam does not hand back the full time`, /9:5[0-7]/.test(t) && !/10:00/.test(t), (t.match(/\d+:\d\d/) || [])[0]);
+    // a failed submit keeps the exam and its answers on screen; submitting again works
+    page.t.failWrites.practice_exams = true; await h.clickPointer(page, 'Mitochondria'); await h.clickButton(page, /submit/); await h.sleep(900); t = await h.text(page);
+    h.check(`${s}: a failed submit says so and keeps the answers`, /couldn.t be submitted/i.test(t) && /1 of 4/.test(t) && /Submit Exam/.test(t));
+    page.t.failWrites = {}; await h.clickButton(page, /submit/); await h.sleep(1200);
+    h.check(`${s}: submitting again goes through and clears the clock`, /From your materials/i.test(await h.text(page)) && await page.evaluate(() => localStorage.getItem('ascend-exam-clock-e1') === null));
+    await page.close();
+
     // ---- flashcards
     const mkF = async () => {
       const p = await h.newPage();

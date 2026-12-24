@@ -6,6 +6,7 @@ export function repairLatexEscapes(json: string): string {
   return json
     .replace(/(?<!\\)\\([bf])(?=[a-zA-Z])/g, '\\\\$1')
     .replace(/(?<!\\)\\(t(?:imes|heta|ext|au|an|o|op|ilde|frac|binom)|r(?:ightleftharpoons|ightarrow|ight|ho|angle|m)|n(?:abla|eq|u|ot|otin|eg|e|rightarrow))(?![a-zA-Z])/g, '\\\\$1')
+    .replace(/(?<!\\)\\u(?![0-9a-fA-F]{4})/g, '\\\\u')          // "\underline", "\upsilon": not a \u0000 escape
     .replace(/(?<!\\)\\(?![\\"/bfnrtu])/g, '\\\\');
 }
 
@@ -27,5 +28,5 @@ export function parseJSONObject<T>(raw: string): T {
   const start = cleaned.indexOf('{');
   const end = cleaned.lastIndexOf('}');
   if (start === -1 || end <= start) throw new Error('No JSON object in model output');
-  return JSON.parse(cleaned.slice(start, end + 1)) as T;
+  return JSON.parse(repairLatexEscapes(cleaned.slice(start, end + 1))) as T;
 }

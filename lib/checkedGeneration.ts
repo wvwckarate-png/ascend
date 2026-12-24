@@ -236,28 +236,29 @@ function cleanHtml(raw: string): string {
   return out.replace(/^```html?\s*/i, '').replace(/\s*```$/, '').replace(/\sheight="auto"/g, '').trim();
 }
 
-async function readGuideStream(res: Response, onProgress?: (chars: number) => void): Promise<{ html: string; slideImagePaths: string[] }> {
+async function readGuideStream(res: Response, onProgress?: (chars: number) => void): Promise<{ html: string; slideImagePaths: string[]; cutOff: boolean }> {
   if (!res.ok || !res.body) { const d = await res.json().catch(() => null); throw new Error(d?.error || 'Generation failed'); }
   const reader = res.body.getReader(); const decoder = new TextDecoder();
-  let buffer = '', acc = '', finished = false; let slideImagePaths: string[] = [];
+  let buffer = '', acc = '', finished = false, cutOff = false; let slideImagePaths: string[] = [];
   while (true) {
     const { done, value } = await reader.read(); if (done) break;
     buffer += decoder.decode(value, { stream: true });
     const lines = buffer.split('\n'); buffer = lines.pop() || '';
     for (const line of lines) {
       if (!line.startsWith('data: ')) continue;
-      let p: { type?: string; text?: string; message?: string; slideImagePaths?: string[] };
+      let p: { type?: string; text?: string; message?: string; slideImagePaths?: string[]; cutOff?: boolean };
       try { p = JSON.parse(line.slice(6)); } catch { continue; }
       if (p.type === 'meta') slideImagePaths = p.slideImagePaths || [];
       else if (p.type === 'delta') { acc += p.text || ''; onProgress?.(acc.length); }
-      else if (p.type === 'done') finished = true;
+      else if (p.type === 'done') { finished = true; cutOff = !!p.cutOff; }
       else if (p.type === 'error') throw new Error(p.message || 'Generation failed');
     }
   }
-  void finished;                                                   // a cut-off stream still gives us what arrived
-  const html = cleanHtml(acc);
+  // A cut-off guide still gives us what arrived (minus a half-written tag at the very end), but the student is told.
+  if (!finished) cutOff = true;
+  const html = cutOff ? cleanHtml(acc).replace(/<[^>]*$/, '') : cleanHtml(acc);
   if (!html) throw new Error('Empty response');
-  return { html, slideImagePaths };
+  return { html, slideImagePaths, cutOff };
 }
 
 async function runGuide(o: Opts, draftHtml: string): Promise<{ text: string; report: CheckReport }> {
@@ -298,6 +299,7 @@ export async function generateChecked(o: Opts): Promise<{ text: string; report: 
     const res = await fetch('/api/generate-study-guide', { method: 'POST', body: fd, signal: o.signal });
     const draft = await readGuideStream(res, o.onDraftProgress);
     const out = await runGuide(o, draft.html);
+    if (draft.cutOff) out.report.summary = `This guide could not be finished: it stops before the end of your material. Make a second guide from fewer files to cover the rest. ${out.report.summary}`;
     return { ...out, slideImagePaths: draft.slideImagePaths };
   }
 

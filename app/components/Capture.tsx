@@ -102,15 +102,15 @@ export default function Capture({ studentId, mode, folderId, onClose, onSaved }:
       ? shots.map((s, i) => ({ file: s.file, name: `Photo ${stamp()}${shots.length > 1 ? ` (${i + 1})` : ''}` }))
       : clip ? [{ file: clip, name: name.trim() || undefined }] : [];
     if (todo.length === 0) return;
-    const rows: Saved[] = []; const failed: string[] = [];
+    const rows: Saved[] = []; const failed: string[] = []; const unsaved = new Set<File>();
     for (let i = 0; i < todo.length; i++) {
       setBusy(mode === 'photo' ? `Saving ${i + 1} of ${todo.length}…` : 'Saving and transcribing… this can take a minute');
       try { rows.push(await uploadResourceFile({ file: todo[i].file, studentId, folderId: dest, name: todo[i].name, oldExam })); }
-      catch (e) { failed.push(e instanceof Error ? e.message : 'failed'); }
+      catch (e) { failed.push(e instanceof Error ? e.message : 'failed'); unsaved.add(todo[i].file); }
     }
     setBusy('');
     if (rows.length) { onSaved?.(rows); window.dispatchEvent(new Event('ascend:data-changed')); }
-    if (failed.length) { setError(`${failed.length} of ${todo.length} couldn’t be saved (${failed[0]}). ${rows.length ? 'The rest were saved.' : 'Nothing was saved; try again.'}`); if (rows.length && mode === 'photo') setShots([]); return; }
+    if (failed.length) { setError(`${failed.length} of ${todo.length} couldn’t be saved (${failed[0]}). ${rows.length ? `The rest were saved; ${failed.length === 1 ? 'that one is' : 'those are'} still here, so tap Save to try again.` : 'Nothing was saved; try again.'}`); if (mode === 'photo') setShots(prev => prev.filter(s => unsaved.has(s.file))); return; }
     const where = folders?.find(f => f.id === dest)?.label || 'the folder';
     setDone(mode === 'photo' ? `Saved ${rows.length} photo${rows.length === 1 ? '' : 's'} to ${where}.` : `Saved to ${where}.`);
     setTimeout(onClose, 1300);

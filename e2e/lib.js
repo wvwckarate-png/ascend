@@ -42,7 +42,8 @@ async function newPage({ width = 430, height = 900, device, signedOut = false } 
       let body = null; try { body = JSON.parse(req.postData() || 'null'); } catch {}
       const table = u.split('/rest/v1/')[1].split('?')[0];
       t.writes.push({ method: m, table, query: u.split('?')[1] || '', body });
-      if (t.failWrites[table]) return req.respond({ status: 401, headers: CORS, body: JSON.stringify({ code: '42501', message: `permission denied for table ${table}` }) });
+      const failing = typeof t.failWrites[table] === 'function' ? t.failWrites[table](m, body) : t.failWrites[table];
+      if (failing) return req.respond({ status: 401, headers: CORS, body: JSON.stringify({ code: '42501', message: `permission denied for table ${table}` }) });
       const payload = Array.isArray(body) ? body.map((b, i) => ({ id: 'mock-' + i, ...b })) : body ? { id: 'mock-id', ...body } : {};
       const wantsObj = (req.headers()['accept'] || '').includes('pgrst.object');
       const noBody = m === 'DELETE' || (m === 'PATCH' && !(req.headers()['prefer'] || '').includes('return=representation'));

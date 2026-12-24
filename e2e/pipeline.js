@@ -87,5 +87,59 @@ h.run('pipeline', async () => {
     h.check(`${s} guide: saved for this student + 3 review tasks`, gw && gw.body.student_id === s && page.t.writes.filter(x => x.table === 'tasks').flatMap(x => x.body || []).filter(x => x.student_id === s).length === 3, JSON.stringify(gw?.body)?.slice(0, 120));
     h.check(`${s} guide: no runtime errors`, page.t.errors.length === 0, page.t.errors.join('|'));
     await page.close();
+
+    // ── when saving fails, nothing pretends to be saved ──
+    const real = page => page.t.errors.filter(e => !/save failed|submit failed/i.test(e));
+    page = await setup(s);
+    page.t.apiMocks['/api/generate-study-guide'] = () => ({ contentType: 'text/event-stream', raw: h.sse([{ type: 'meta', slideImagePaths: [] }, { type: 'delta', text: '<div class="sg-section"><p class="sg-body">Ribosomes build proteins.</p><p cla' }, { type: 'done', cutOff: true }]) });
+    page.t.apiMocks['/api/check-resource'] = { json: { summary: 'x', ops: [] } };
+    await open(page, s, 'study'); await clickGenerate(page); await h.sleep(2000); t = await h.text(page);
+    h.check(`${s} guide: a guide that was cut off says so`, /could not be finished/.test(t) && /Ribosomes build proteins/.test(t), t.slice(0, 200));
+    page.t.failWrites.study_guides = true; await h.setInput(page, 'input[type=text]', 'My Guide'); page.t.writes.length = 0; await h.clickButton(page, /^save/); await h.sleep(1000); t = await h.text(page);
+    h.check(`${s} guide: a failed save says so, adds no review tasks, and can be tried again`, /not saved yet/.test(t) && /Save to Ascend/.test(t) && !page.t.writes.some(x => x.table === 'tasks'));
+    page.t.failWrites = {}; await h.clickButton(page, /^save/); await h.sleep(1000);
+    h.check(`${s} guide: saving again works`, page.t.writes.filter(x => x.table === 'tasks').flatMap(x => x.body).length === 3 && !/not saved yet/.test(await h.text(page)) && real(page).length === 0, real(page).join('|'));
+    await page.close();
+
+    page = await setup(s);
+    page.t.apiMocks['/api/generate-study-guide'] = { json: { studyGuide: JSON.stringify(DRAFT) } }; page.t.apiMocks['/api/check-resource'] = { status: 500, json: { error: 'x' } };
+    page.t.failWrites.practice_exams = true;
+    await open(page, s, 'practice-exam'); await clickGenerate(page); await h.sleep(3500); t = await h.text(page);
+    h.check(`${s} exam: when the first save fails the exam still opens and says it isn't saved`, /isn.t saved yet/.test(t) && /Submit Exam/.test(t), t.slice(0, 200));
+    page.t.failWrites = {}; page.t.writes.length = 0; await h.clickButton(page, /submit exam/); await h.sleep(1500);
+    const ex = page.t.writes.filter(x => x.table === 'practice_exams');
+    h.check(`${s} exam: Submit saves it then, and completes it`, ex.some(x => x.method === 'POST' && x.body.student_id === s) && ex.some(x => x.method === 'PATCH' && x.body.status === 'completed' && x.query.includes('mock-id')) && page.t.writes.some(x => x.table === 'practice_exam_items' && x.body.every(i => i.exam_id === 'mock-id')), JSON.stringify(ex).slice(0, 200));
+    await page.close();
+
+    // ── a new deck: studying counts as soon as it is saved, and the summary counts every card ──
+    page = await setup(s);
+    const NEW = ['glycolysis happens where exactly inside cells', 'krebs cycle produces which carrier molecules', 'fermentation regenerates which electron carrier'].map((f, i) => ({ front: `${f}?`, back: `Back ${i}` }));
+    page.t.apiMocks['/api/generate-study-guide'] = { json: { studyGuide: JSON.stringify(NEW) } }; page.t.apiMocks['/api/check-resource'] = { json: { verdicts: [], gaps: [] } };
+    await open(page, s, 'flashcards'); await clickGenerate(page); await h.sleep(2500);
+    page.t.writes.length = 0; await page.keyboard.press('2'); await h.sleep(300);
+    await h.clickButton(page, /^save deck/); await h.sleep(1200);
+    await page.keyboard.press('1'); await h.sleep(400); await page.keyboard.press('2'); await h.sleep(400); await page.keyboard.press('2'); await h.sleep(700); t = await h.text(page);
+    const rated = page.t.writes.filter(x => x.table === 'flashcard_items' && x.method === 'POST').map(x => x.body);
+    h.check(`${s} cards: ratings before and after saving a new deck are recorded`, new Set(rated.map(r => r.card_id)).size === 3 && rated.every(r => r.deck_id === 'mock-id' && r.student_id === s), JSON.stringify(rated).slice(0, 300));
+    h.check(`${s} cards: summary counts all 3 cards, 2 known and 1 missed`, /You reviewed 3 cards/.test(t) && /2\s*Knew Well/i.test(t) && /1\s*Needs Work/i.test(t), t.slice(0, 200));
+    await page.close();
+
+    page = await setup(s); page.t.failWrites.flashcard_cards = true;
+    page.t.apiMocks['/api/generate-study-guide'] = { json: { studyGuide: JSON.stringify(NEW) } }; page.t.apiMocks['/api/check-resource'] = { json: { verdicts: [], gaps: [] } };
+    await open(page, s, 'flashcards'); await clickGenerate(page); await h.sleep(2500); await h.clickButton(page, /^save deck/); await h.sleep(1000);
+    h.check(`${s} cards: when the cards don't save, no empty deck is left behind and it says so`, /not saved yet/.test(await h.text(page)) && page.t.writes.some(x => x.table === 'flashcard_decks' && x.method === 'DELETE'));
+    await page.close();
+
+    // ── lecture recordings: the transcript is used, the sound file never goes ──
+    for (const heard of [true, false]) {
+      page = await setup(s);
+      page.t.mocks.resources = q => (/transcript/.test(q.get('select') || '') && !heard) ? [] : [{ id: 'r1', file_name: 'Lecture 1', file_type: 'audio', storage_url: h.BASE + '/lec.m4a', folder_id: 'f1', transcript: 'spoken words' }];
+      page.t.apiMocks['/api/generate-study-guide'] = { json: { studyGuide: JSON.stringify(NEW) } }; page.t.apiMocks['/api/check-resource'] = { json: { verdicts: [], gaps: [] } };
+      await open(page, s, 'flashcards'); await clickGenerate(page); await h.sleep(2000);
+      const g = page.t.apiCalls.find(c => c.path === '/api/generate-study-guide');
+      if (heard) h.check(`${s} recording: only the transcript is sent`, g && h.field(g.bodyText, 'resources') === '[]' && /spoken words/.test(h.field(g.bodyText, 'transcripts')), g && h.field(g.bodyText, 'resources'));
+      else h.check(`${s} recording: one with no transcript is named instead of being silently ignored`, !g && /has no written transcript/.test(await h.text(page)));
+      await page.close();
+    }
   }
 });
