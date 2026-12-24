@@ -25,6 +25,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   }
   if (u.includes('api.anthropic.com')) {
     claudeCalls.push(body);
+    if (!body.stream) return json({ stop_reason: 'end_turn', content: [{ type: 'thinking', thinking: '', signature: 'x' }, { type: 'text', text: 'words on the page' }] });
     const ev = [{ type: 'content_block_delta', delta: { type: 'text_delta', text: '<p>Hi</p>' } }, ...(stop ? [{ type: 'message_delta', delta: { stop_reason: stop } }] : [])];
     return new Response(ev.map(e => `data: ${JSON.stringify(e)}\n\n`).join(''), { status: 200 });
   }
@@ -79,6 +80,14 @@ async function main() {
   stop = 'end_turn'; ok('a finished guide is not marked cut off', /"cutOff":false/.test((await ask([], T)).text));
   stop = 'max_tokens'; ok('a guide that ran out of room is marked cut off', /"cutOff":true/.test((await ask([], T)).text));
   stop = null; ok('a dropped connection is marked cut off', /"cutOff":true/.test((await ask([], T)).text));
+
+  // ── photos: the answer is found even when the model thinks first ──
+  const { POST: photo } = await import('../../app/api/extract-image-text/route');
+  const { default: sharp } = await import('sharp');
+  const png = await sharp({ create: { width: 8, height: 8, channels: 3, background: '#fff' } }).png().toBuffer();
+  const pf = new FormData(); pf.set('file', new File([new Uint8Array(png)], 'board.png', { type: 'image/png' }));
+  const read = await photo(new NextRequest('http://localhost/api/extract-image-text', { method: 'POST', headers, body: pf })).then(r => r.json());
+  ok('text read from a photo survives a thinking block', read.transcript === 'words on the page', read);
 
   // ── countdown reminders ──
   const n = nudgesFor('Exam 1', '2027-01-15'); ok('reminders fall 14, 7, 3 and 1 days before', n.map(x => x.due_date).join() === '2027-01-01,2027-01-08,2027-01-12,2027-01-14', n);

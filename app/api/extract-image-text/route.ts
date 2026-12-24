@@ -50,7 +50,7 @@ export async function POST(req: NextRequest) {
     });
 
     const data = await response.json().catch(() => null);
-    const extractedText = data?.content?.[0]?.text;
+    const extractedText = data?.content?.find?.((b: { type: string }) => b.type === 'text')?.text;   // a thinking block can come first
 
     if (!response.ok || !extractedText) {
       return NextResponse.json({ error: data?.error?.message || 'Could not extract text from image' }, { status: 500 });
