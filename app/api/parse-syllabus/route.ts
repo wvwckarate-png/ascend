@@ -1,12 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
 import Anthropic from '@anthropic-ai/sdk';
 import { CLAUDE_MODEL } from '../../../lib/models';
+import { CUT_OFF_MESSAGE } from '../../../lib/claude';
 import { guardAI } from '../../../lib/apiGuard';
 import { requireSignedIn } from '../../../lib/authServer';
 import { parseJSONObject } from '../../../lib/parseAI';
 import { localDateStr } from '../../../lib/dates';
 
-export const maxDuration = 60;
+export const maxDuration = 120;
 
 const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
 
@@ -45,7 +46,7 @@ export async function POST(req: NextRequest) {
 
     const response = await anthropic.messages.create({
       model:      CLAUDE_MODEL,
-      max_tokens: 4096,
+      max_tokens: 8000,
       messages: [{
         role: 'user',
         content: [
@@ -75,6 +76,7 @@ Rules:
       }],
     });
 
+    if (response.stop_reason === 'max_tokens') throw new Error(CUT_OFF_MESSAGE);
     const block = response.content.find(b => b.type === 'text');
     const parsed = parseJSONObject<Parsed>(block && block.type === 'text' ? block.text : '');
 

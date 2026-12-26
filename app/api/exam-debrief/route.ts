@@ -54,7 +54,7 @@ Return ONLY a JSON object with exactly these fields:
 }
 List at most 10 topics, 5 styles, 5 surprises and 5 pieces of advice. If the pages are unreadable or are not an exam, return {"summary":"","topics":[],"styles":[],"difficulty":"","surprises":[],"next_time":[]}.`;
 
-    const text = await claudeText({ content: [...exam.content, { type: 'text', text: prompt }], maxTokens: 3000 });
+    const text = await claudeText({ content: [...exam.content, { type: 'text', text: prompt }], maxTokens: 8000 });
     const insights = normalizeInsights(parseJSONObject<unknown>(text), {
       exam: String(ctx.folderName || 'Exam').slice(0, 80),
       learnedOn: new Date().toISOString().slice(0, 10),

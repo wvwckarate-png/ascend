@@ -1,6 +1,7 @@
 // Quality checks, recordings, slide pictures, cut-off guides and countdown reminders. Every network call is faked, so
 // nothing real is read, written or paid for.   Run: npx -y tsx e2e/unit/fixes.test.ts
 process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://fake.supabase.co'; process.env.SUPABASE_SERVICE_ROLE_KEY = 'fake'; process.env.ANTHROPIC_API_KEY = 'fake';
+import { readFileSync } from 'fs';
 import { NextRequest } from 'next/server';
 import { normalizeQuestion, findDuplicates } from '../../lib/quizChecks';
 import { parseJSONObject } from '../../lib/parseAI';
@@ -25,11 +26,12 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   }
   if (u.includes('api.anthropic.com')) {
     claudeCalls.push(body);
-    if (!body.stream) return json({ stop_reason: 'end_turn', content: [{ type: 'thinking', thinking: '', signature: 'x' }, { type: 'text', text: 'words on the page' }] });
+    if (!body.stream) return json({ stop_reason: stop || 'end_turn', content: [{ type: 'thinking', thinking: '', signature: 'x' }, { type: 'text', text: 'words on the page' }] });
     const ev = [{ type: 'content_block_delta', delta: { type: 'text_delta', text: '<p>Hi</p>' } }, ...(stop ? [{ type: 'message_delta', delta: { stop_reason: stop } }] : [])];
     return new Response(ev.map(e => `data: ${JSON.stringify(e)}\n\n`).join(''), { status: 200 });
   }
-  fetched.push(u); return new Response(new Uint8Array(100), { status: 200 });
+  fetched.push(u); const fx = u.match(/(slides\.pptx|handout\.docx)$/)?.[1]; if (fx) return new Response(new Uint8Array(readFileSync(`e2e/fixtures/${fx}`)), { status: 200 });
+  return new Response(new Uint8Array(100), { status: 200 });
 }) as typeof fetch;
 const headers = { 'sec-fetch-site': 'same-origin', authorization: 'Bearer t' };
 
@@ -77,17 +79,36 @@ async function main() {
   const silent = await ask([rec('x.m4a')], []); ok('a recording with no transcript is refused, not guessed from', silent.status === 422 && /Lecture 5/.test(silent.text) && claudeCalls.length === 0, silent);
   await ask([rec('x.pdf')], []); ok('PDFs still go as documents', claudeCalls[0]?.messages[0].content.some(c => c.type === 'document'));
   const T = [{ name: 'n', text: 'words' }];
+
+  // ── slides and Word files arrive as clean text ──
+  const sent = () => (claudeCalls[0]?.messages[0].content as { type: string; text?: string }[] ?? []).map(c => c.text || '').join('\n');
+  await ask([rec('slides.pptx')], []); const deck = sent();
+  ok('slide text, table and symbols are sent', /Glycolysis & ATP/.test(deck) && /Hexokinase/.test(deck) && /ΔG = −16\.7/.test(deck), deck.slice(0, 600));
+  ok('speaker notes are sent', /Professor note 2: this WILL be on the exam/.test(deck));
+  ok('no parser internals are sent', !/"config"|newlineDelimiter|"metadata"/.test(deck) && deck.length < 2000, deck.length);
+  await ask([rec('handout.docx')], []); ok('a short Word handout is read', /Quiz on Friday — chapters 3–5/.test(sent()) && !/"config"/.test(sent()), sent());
+  const broken = await ask([{ ...rec('broken.pptx'), oldExam: true }], []); ok('an unreadable slide file is named, not guessed from', broken.status === 422 && /Lecture 5/.test(broken.text) && claudeCalls.length === 0, broken);
   stop = 'end_turn'; ok('a finished guide is not marked cut off', /"cutOff":false/.test((await ask([], T)).text));
   stop = 'max_tokens'; ok('a guide that ran out of room is marked cut off', /"cutOff":true/.test((await ask([], T)).text));
   stop = null; ok('a dropped connection is marked cut off', /"cutOff":true/.test((await ask([], T)).text));
 
   // ── photos: the answer is found even when the model thinks first ──
+  stop = 'end_turn';
   const { POST: photo } = await import('../../app/api/extract-image-text/route');
   const { default: sharp } = await import('sharp');
   const png = await sharp({ create: { width: 8, height: 8, channels: 3, background: '#fff' } }).png().toBuffer();
   const pf = new FormData(); pf.set('file', new File([new Uint8Array(png)], 'board.png', { type: 'image/png' }));
   const read = await photo(new NextRequest('http://localhost/api/extract-image-text', { method: 'POST', headers, body: pf })).then(r => r.json());
   ok('text read from a photo survives a thinking block', read.transcript === 'words on the page', read);
+
+  // ── nothing cut off is passed on as if it were complete ──
+  const { claudeText, CUT_OFF_MESSAGE } = await import('../../lib/claude');
+  stop = 'max_tokens'; claudeCalls = [];
+  ok('a cut-off answer is refused, without paying for a retry', await claudeText({ content: [] }).then(() => false, e => e.message === CUT_OFF_MESSAGE) && claudeCalls.length === 1);
+  const pf2 = new FormData(); pf2.set('file', new File([new Uint8Array(png)], 'board.png', { type: 'image/png' }));
+  const part = await photo(new NextRequest('http://localhost/api/extract-image-text', { method: 'POST', headers, body: pf2 })).then(r => r.json());
+  ok('a cut-off photo keeps its text and says so', /^words on the page/.test(part.transcript) && /could not be read/.test(part.transcript), part);
+  stop = 'end_turn'; ok('a finished answer is returned', await claudeText({ content: [] }) === 'words on the page');
 
   // ── countdown reminders ──
   const n = nudgesFor('Exam 1', '2027-01-15'); ok('reminders fall 14, 7, 3 and 1 days before', n.map(x => x.due_date).join() === '2027-01-01,2027-01-08,2027-01-12,2027-01-14', n);

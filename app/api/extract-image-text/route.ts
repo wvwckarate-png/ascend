@@ -4,7 +4,7 @@ import { CLAUDE_MODEL } from '../../../lib/models';
 import { guardAI } from '../../../lib/apiGuard';
 import { requireSignedIn } from '../../../lib/authServer';
 
-export const maxDuration = 60;
+export const maxDuration = 120;
 
 export async function POST(req: NextRequest) {
   const blocked = guardAI(req, 'ocr', 30);
@@ -41,7 +41,7 @@ export async function POST(req: NextRequest) {
       },
       body: JSON.stringify({
         model: CLAUDE_MODEL,
-        max_tokens: 4000,
+        max_tokens: 8000,
         messages: [{ role: 'user', content: [
           { type: 'image', source: { type: 'base64', media_type: mediaType, data: jpeg.toString('base64') } },
           { type: 'text', text: 'Extract all text from this image exactly as written. If it contains handwritten notes, diagrams, or printed text, transcribe everything you can read. Output only the extracted text, no commentary.' }
@@ -56,7 +56,9 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: data?.error?.message || 'Could not extract text from image' }, { status: 500 });
     }
 
-    return NextResponse.json({ transcript: extractedText });
+    // A very full page can run out of room: keep what was read, but say so where the student and the AI will both see it.
+    const cutOff = data?.stop_reason === 'max_tokens';
+    return NextResponse.json({ transcript: cutOff ? `${extractedText}\n\n[The rest of this page could not be read. Photograph it in two halves to get all of it.]` : extractedText });
 
   } catch (err) {
     return NextResponse.json({ error: err instanceof Error && err.message ? err.message : 'Extraction failed' }, { status: 500 });

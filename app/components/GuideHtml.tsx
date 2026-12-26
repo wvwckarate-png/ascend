@@ -15,7 +15,6 @@ export default function GuideHtml({ html }: { html: string }) {
     let cancelled = false;
 
     // mhchem adds \ce{…} for chemical formulas/equations.
-    // @ts-expect-error -- the mhchem contrib ships no type declarations
     const loadChem = import('katex/contrib/mhchem').catch(() => null);
     Promise.all([import('katex'), loadChem]).then(([{ default: katex }]) => {
       if (cancelled || !ref.current) return;

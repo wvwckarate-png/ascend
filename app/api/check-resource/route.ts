@@ -57,7 +57,7 @@ Be honest: when the materials do not settle it, answer null. Return ONLY a JSON 
 
 QUESTIONS:
 ${listing}`;
-  const rows = parseJSONArray<Record<string, unknown>>(await ask(materials, text, 3500));
+  const rows = parseJSONArray<Record<string, unknown>>(await ask(materials, text, 8000));
   const wanted = new Set(items.map(x => x.i));
   return rows.map(r => {
     const i = num(r.i);
@@ -95,7 +95,7 @@ List ONLY questions that need a change or a flag; any question you omit passes a
 
 QUESTIONS:
 ${listing}`;
-  const out = parseJSONObject<Record<string, unknown>>(await ask(materials, text, 12000));
+  const out = parseJSONObject<Record<string, unknown>>(await ask(materials, text, 16000));
   const byIndex = new Map(items.map(x => [x.i, x.q]));
   const verdicts = (Array.isArray(out.items) ? out.items : []).map((r: Record<string, unknown>) => {
     const i = num(r.i); if (i === null || !byIndex.has(i)) return null;
@@ -125,7 +125,7 @@ Return ONLY JSON: {"items":[{"i":3,"question":{...complete question...} or null}
 
 FAILED QUESTIONS:
 ${listing}`;
-  const out = parseJSONObject<Record<string, unknown>>(await ask(materials, text, 8000));
+  const out = parseJSONObject<Record<string, unknown>>(await ask(materials, text, 12000));
   const original = new Map(problems.map(p => [p.i, p.q]));
   return (Array.isArray(out.items) ? out.items : []).map((r: Record<string, unknown>) => {
     const i = num(r.i); if (i === null || !original.has(i)) return null;
@@ -156,7 +156,7 @@ List ONLY cards that need a change; omitted cards pass as-is.
 
 CARDS:
 ${listing}`;
-  const out = parseJSONObject<Record<string, unknown>>(await ask(materials, text, 8000));
+  const out = parseJSONObject<Record<string, unknown>>(await ask(materials, text, 12000));
   const known = new Set(cards.map(c => c.i));
   return {
     verdicts: (Array.isArray(out.items) ? out.items : []).map((r: Record<string, unknown>) => {
@@ -187,7 +187,7 @@ Return ONLY JSON: {"ops":[...],"summary":"one sentence"}
 
 STUDY GUIDE:
 ${html}`;
-  const out = parseJSONObject<Record<string, unknown>>(await ask(materials, text, 10000));
+  const out = parseJSONObject<Record<string, unknown>>(await ask(materials, text, 16000));
   const ops: PatchOp[] = (Array.isArray(out.ops) ? out.ops : []).slice(0, 25).map((o: Record<string, unknown>) => {
     const type = strOr(o.type, 20);
     return (type === 'replace' || type === 'insert_after' || type === 'delete') && typeof o.find === 'string'

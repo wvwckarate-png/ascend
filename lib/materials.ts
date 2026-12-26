@@ -83,12 +83,12 @@ async function extractOfficeText(file: File): Promise<string> {
   try {
     const officeParser = await getOfficeParser();
     if (!officeParser) throw new Error('Slide/Word text extraction is unavailable right now');
-    return await new Promise<string>((resolve, reject) => {
-      officeParser.parseOffice(tmpPath, (ast: unknown, err?: unknown) => {
-        if (err) reject(err);
-        else resolve(typeof ast === 'string' ? ast : (ast as { text?: string })?.text || JSON.stringify(ast));
-      });
-    });
+    // Plain text (speaker notes and tables included), never the parser's internal tree: that is 10x+ the size and buries
+    // the words. allowRemoteAssets off: the reader must not download helper code from the web while it works.
+    const ast = await officeParser.parseOffice(tmpPath, { allowRemoteAssets: false });
+    const text = (await ast.to('text')).value;
+    if (typeof text !== 'string' || !text.trim()) throw new Error('No text found in this file');
+    return text;
   } finally {
     await unlink(tmpPath).catch(() => {});
   }
@@ -172,6 +172,9 @@ export async function buildMaterials(formData: FormData, opts: { slideImages: bo
     const isPptx = name.endsWith('.pptx') || name.endsWith('.ppt');
     const isDocx = name.endsWith('.docx') || name.endsWith('.doc');
     const imageMediaType = getImageMediaType(file.name, file.type);
+    const before = content.length;
+    // A file we couldn't read is reported by name, and leaves nothing half-said behind for the model to guess from.
+    const unreadable = () => { content.length = before; stored.failed.push(file.name); };
     if (stored.oldExams.has(file)) content.push({ type: 'text', text: oldExamNote(file.name) });
 
     if (isPptx || isDocx) {
@@ -197,7 +200,7 @@ export async function buildMaterials(formData: FormData, opts: { slideImages: bo
           }
         }
 
-        if (cleanText.length > 500 && wordCount > 30) {
+        if (wordCount >= 4) {   // a one-page handout is short but real
           content.push({ type: 'text', text: `--- ${isPptx ? 'Lecture Slides' : 'Document'}: ${file.name} ---\nIMPORTANT: Generate content ONLY from the text and images provided. Do not use outside knowledge.\n${cleanText}\n--- End of ${isPptx ? 'slide text' : 'document'} ---` });
           if (slideImageUrls.length > 0) {
             const imageList = slideImageUrls.map((img, i) =>
@@ -206,10 +209,11 @@ export async function buildMaterials(formData: FormData, opts: { slideImages: bo
             content.push({ type: 'text', text: `PROFESSOR SLIDE IMAGES — The following ${slideImageUrls.length} image(s) were extracted from the lecture slides. These are the professor's actual figures and may appear on exams. Embed each one directly in the study guide near the section it illustrates using the exact HTML provided. Do not skip any image.\n\n${imageList}` });
           }
         } else {
-          content.push({ type: 'text', text: `--- ${isPptx ? 'Lecture Slides' : 'Document'}: ${file.name} ---\nThis file could not be read. Inform the student that this file format could not be extracted and no content was generated from it.\n--- End ---` });
+          unreadable();
         }
       } catch (err) {
         console.error(`Failed to extract ${file.name}:`, err);
+        unreadable();
       }
     } else if (imageMediaType) {
       try {
@@ -234,6 +238,7 @@ export async function buildMaterials(formData: FormData, opts: { slideImages: bo
         content.push({ type: 'image', source: { type: 'base64', media_type: finalMediaType, data: finalBuffer.toString('base64') } });
       } catch (err) {
         console.error(`Failed to process image ${file.name}:`, err);
+        unreadable();
       }
     } else {
       // PDF — the title lets the model tell an old exam or a professor's handout from other documents

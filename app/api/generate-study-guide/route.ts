@@ -69,7 +69,7 @@ Format with clear markdown headers.`;
     const messageContent: ContentBlock[] = [...materials.content, { type: 'text', text: promptText }];
 
     if (isJsonKind) {
-      return NextResponse.json({ studyGuide: await claudeText({ content: messageContent, maxTokens: 12000 }) });
+      return NextResponse.json({ studyGuide: await claudeText({ content: messageContent, maxTokens: 16000 }) });
     }
 
     // Stream the response
