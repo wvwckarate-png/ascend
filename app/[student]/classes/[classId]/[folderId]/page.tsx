@@ -8,6 +8,9 @@ import { supabase } from '../../../../../lib/supabase';
 import { Shelf, FileCard, MadeCard, paperButton, madeButton, kindName, PAPER } from '../../../../components/ResourceLooks';
 import { noteRecent } from '../../../../../lib/recent';
 import Capture from '../../../../components/Capture';
+import { RecordButton, useLecture } from '../../../../components/LectureRecorder';
+import { removeStored } from '../../../../../lib/lectureEngine';
+import { isLecture, lectureFolder } from '../../../../../lib/lecture';
 import { isInsights, type ExamInsights } from '../../../../../lib/examInsights';
 import { examRunway } from '../../../../../lib/examRunway';
 import { localDateStr } from '../../../../../lib/dates';
@@ -211,6 +214,7 @@ function daysUntil(d: string | null) {
 export default function StudentBinder() {
   const me = useStudent();
   const studentId = me.id;
+  const { rec } = useLecture();
   const router   = useRouter();
   const params   = useParams();
   const classId  = params.classId as string;
@@ -232,7 +236,7 @@ export default function StudentBinder() {
   const [showUpload,     setShowUpload]     = useState(false);
   const [reviews,        setReviews]        = useState<{ due_date: string; completed: boolean }[]>([]);
   const [dropping,       setDropping]       = useState(false);
-  const [capture,        setCapture]        = useState<'photo' | 'record' | null>(null);
+  const [capture,        setCapture]        = useState(false);
   const [dropNote,       setDropNote]       = useState('');
   const [upType,         setUpType]         = useState('');
   const [upName,         setUpName]         = useState('');
@@ -339,8 +343,7 @@ export default function StudentBinder() {
     const { error: resourceError } = await supabase.from('resources').delete().eq('id', id);
     if (resourceError) { console.error('Resource delete failed:', resourceError.message); return; }
     // Also free the stored file (best effort) — uploads live in the 'resources' bucket.
-    const stored = target?.storage_url?.split('/object/public/resources/')[1];
-    if (stored) await supabase.storage.from('resources').remove([decodeURIComponent(stored)]);
+    await removeStored(target?.storage_url, lectureFolder(target?.storage_url));
     setResources(prev => prev.filter(r => r.id !== id));
   };
 
@@ -373,76 +376,11 @@ export default function StudentBinder() {
       let storageUrl: string | null = null;
 
       if (upFile && upType !== 'link') {
-        const ext      = upFile.name.split('.').pop();
-        const safeName = upName.trim().replace(/[^a-zA-Z0-9-_]/g, '_');
-        const path     = `${studentId}/${folderId}/${Date.now()}_${safeName}.${ext}`;
-
-        const progressInterval = setInterval(() => {
-          setUploadProgress(p => Math.min(p + 12, 85));
-        }, 200);
-
-        const { error: uploadError } = await supabase.storage
-          .from('resources')
-          .upload(path, upFile, { upsert: false });
-
-        clearInterval(progressInterval);
-        setUploadProgress(100);
-
-        if (uploadError) throw new Error(uploadError.message);
-
-        const { data: urlData } = supabase.storage
-          .from('resources')
-          .getPublicUrl(path);
-
-        storageUrl = urlData.publicUrl;
-
-        if (upType === 'audio') {
-          try {
-            // The file is already in storage: the server reads it from there (lecture audio is far bigger than the ~4.5 MB request cap).
-            const transcribeRes = await fetch('/api/transcribe-audio', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url: storageUrl, name: upFile.name }) });
-            const transcribeData = await transcribeRes.json();
-            if (transcribeData.transcript) {
-              const { data } = await supabase.from('resources').insert({ folder_id: folderId, is_old_exam: upOldExam, file_name: upName.trim(), file_type: 'audio', storage_url: storageUrl, transcript: transcribeData.transcript }).select().single();
-              if (data) setResources(prev => [data, ...prev]);
-              setUpSaved(true);
-              setTimeout(() => { setShowUpload(false); resetUpload(); }, 900);
-              return;
-            }
-          } catch { /* fall through */ }
-        }
-
-        if (upType === 'image') {
-          try {
-            const imageForm = new FormData();
-            imageForm.append('file', upFile);
-            const extractRes = await fetch('/api/extract-image-text', { method: 'POST', body: imageForm });
-            const extractData = await extractRes.json();
-            if (extractData.transcript) {
-              const { data } = await supabase.from('resources').insert({ folder_id: folderId, is_old_exam: upOldExam, file_name: upName.trim(), file_type: 'image', storage_url: storageUrl, transcript: extractData.transcript }).select().single();
-              if (data) setResources(prev => [data, ...prev]);
-              setUpSaved(true);
-              setTimeout(() => { setShowUpload(false); resetUpload(); }, 900);
-              return;
-            }
-          } catch { /* fall through */ }
-        }
-
-        if (upType === 'pptx') {
-          try {
-            const pptxForm = new FormData();
-            pptxForm.append('file', upFile);
-            const extractRes = await fetch('/api/extract-pptx-text', { method: 'POST', body: pptxForm });
-            const extractData = await extractRes.json();
-            if (extractData.transcript) {
-              const { data } = await supabase.from('resources').insert({ folder_id: folderId, is_old_exam: upOldExam, file_name: upName.trim(), file_type: 'pptx', storage_url: storageUrl, transcript: extractData.transcript }).select().single();
-              if (data) setResources(prev => [data, ...prev]);
-              setUpSaved(true);
-              setTimeout(() => { setShowUpload(false); resetUpload(); }, 900);
-              return;
-            }
-          } catch { /* fall through */ }
-        }
-
+        const row = await uploadResourceFile({ file: upFile, studentId, folderId, name: upName, oldExam: upOldExam });
+        setResources(prev => [row as Resource, ...prev.filter(r => r.id !== row.id)]);
+        setUpSaved(true);
+        setTimeout(() => { setShowUpload(false); resetUpload(); }, 900);
+        return;
       } else if (upType === 'link' && upLink.trim()) {
         const isYouTube = upLink.includes('youtube.com') || upLink.includes('youtu.be');
         if (isYouTube) {
@@ -545,13 +483,18 @@ export default function StudentBinder() {
   const runway = folder?.exam_date ? examRunway({ todayStr: localDateStr(new Date()), examDate: folder.exam_date, firstPassDay, reviewsDone: firstPassDay ? [1, 3, 7].filter(o => reviews.some(r => r.completed && r.due_date === dayPlus(o))) : [] }) : null;
 
   // Dropping files from a computer onto the grey shelf uploads them all into this exam.
+  // A lecture was saved, renamed or written out: refresh the shelf without disturbing anything else on the page.
+  useEffect(() => {
+    const refresh = async () => { const { data } = await supabase.from('resources').select('id, file_name, file_type, storage_url, created_at, is_old_exam').eq('folder_id', folderId).order('created_at', { ascending: false }); if (Array.isArray(data)) setResources(data); };
+    window.addEventListener('ascend:lecture-changed', refresh); return () => window.removeEventListener('ascend:lecture-changed', refresh);
+  }, [folderId]);
   const dropFiles = async (list: FileList | null) => {
     const files = [...(list || [])];
     if (files.length === 0) return;
     let done = 0; const failed: string[] = [];
     for (const file of files) {
       setDropNote(`Uploading ${done + 1} of ${files.length}: ${file.name}`);
-      try { const row = await uploadResourceFile({ file, studentId, folderId }); setResources(prev => [row as Resource, ...prev]); }
+      try { const row = await uploadResourceFile({ file, studentId, folderId }); setResources(prev => [row as Resource, ...prev.filter(r => r.id !== row.id)]); }
       catch (err) { failed.push(`${file.name} (${err instanceof Error ? err.message : 'failed'})`); }
       done++;
     }
@@ -631,6 +574,8 @@ export default function StudentBinder() {
                   )}
                 </div>
               </div>
+
+              <div style={{ marginBottom: 16 }}><RecordButton place={{ studentId, classId, className: cls.name, folderId, folderName: folder.name }} /></div>
 
               {/* Getting ready: which of the four pieces exist for this exam */}
               <div data-getting-ready style={{ border: '1.5px solid #E8E5F0', borderRadius: 16, padding: '12px 14px', marginBottom: 20 }}>
@@ -756,8 +701,7 @@ export default function StudentBinder() {
                 style={{ borderRadius: 22, outline: dropping ? `2px dashed ${PAPER.ink}` : 'none', outlineOffset: 3 }}>
                 <Shelf kind="class" title="From class" sub={resources.length === 0 ? 'Nothing uploaded yet' : `${resources.length} file${resources.length === 1 ? '' : 's'} you uploaded`}
                   action={<div style={{ display: 'flex', gap: 6 }}>
-                    <button data-capture-open="photo" onClick={() => setCapture('photo')} style={paperButton}>Photo</button>
-                    <button data-capture-open="record" onClick={() => setCapture('record')} style={paperButton}>Record</button>
+                    <button data-capture-open="photo" onClick={() => setCapture(true)} style={paperButton}>Photo</button>
                     <button onClick={() => setShowUpload(true)} style={paperButton}>+ Upload</button>
                   </div>}>
                   {dropNote && <div style={{ fontSize: 11, fontWeight: 700, color: PAPER.ink }}>{dropNote}</div>}
@@ -773,16 +717,16 @@ export default function StudentBinder() {
                         const uses = madeAll.filter(m => m.sources.includes(r.id)).length;
                         return (
                           <FileCard key={r.id} name={r.file_name} type={r.file_type} oldExam={!!r.is_old_exam}
-                            meta={`${new Date(r.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} · ${kindName(r.file_type)}`}
+                            meta={isLecture(r.storage_url) ? `${new Date(r.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} · Lecture` : `${new Date(r.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} · ${kindName(r.file_type)}`}
                             usage={uses > 0 ? { text: `Used in ${uses}` } : canTellUnused ? { text: 'Not used yet', unused: true } : null}
-                            onOpen={r.storage_url ? () => { noteRecent(studentId, { key: 'file-' + r.id, made: false, kind: r.file_type, title: r.file_name, sub: `${cls.name} · ${folder.name}`, href: r.storage_url! }); window.open(r.storage_url!, '_blank', 'noopener'); } : undefined}>
+                            onOpen={r.storage_url ? () => { const href = isLecture(r.storage_url) ? `/${studentId}/lecture/${r.id}` : r.storage_url!; noteRecent(studentId, { key: 'file-' + r.id, made: false, kind: r.file_type, title: r.file_name, sub: `${cls.name} · ${folder.name}`, href }); if (href.startsWith('/')) router.push(href); else window.open(href, '_blank', 'noopener'); } : undefined}>
                             <div style={{ display: 'flex', flexDirection: 'column', gap: 6, alignItems: 'flex-start' }}>
                               <button onClick={() => toggleOldExam(r)} aria-pressed={!!r.is_old_exam} title={r.is_old_exam ? 'Marked as an old exam — tap to unmark' : 'Mark this file as an old exam or quiz'}
                                 style={{ fontSize: 10, fontWeight: 700, padding: '3px 8px', borderRadius: 999, cursor: 'pointer', fontFamily: 'var(--font-jakarta)', border: r.is_old_exam ? `1px solid ${PAPER.ink}` : `1px dashed ${PAPER.edge}`, background: r.is_old_exam ? PAPER.ink : 'transparent', color: r.is_old_exam ? 'white' : '#9E9BB0' }}>
                                 {r.is_old_exam ? 'Old exam ✓' : 'Mark as old exam'}
                               </button>
                               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%' }}>
-                              {r.storage_url ? <a href={r.storage_url} target="_blank" rel="noreferrer" style={{ fontSize: 10, fontWeight: 800, color: PAPER.ink, textDecoration: 'none' }}>Open</a> : <span />}
+                              {isLecture(r.storage_url) ? <Link href={`/${studentId}/lecture/${r.id}`} style={{ fontSize: 10, fontWeight: 800, color: PAPER.ink, textDecoration: 'none' }}>Open notes</Link> : r.storage_url ? <a href={r.storage_url} target="_blank" rel="noreferrer" style={{ fontSize: 10, fontWeight: 800, color: PAPER.ink, textDecoration: 'none' }}>Open</a> : <span />}
                               <button onClick={() => { if (confirm('Delete this resource?')) deleteResource(r.id); }} aria-label="Delete" title="Delete" style={{ fontSize: 11, fontWeight: 700, color: '#C47878', background: 'none', border: 'none', padding: '0 2px', cursor: 'pointer', fontFamily: 'var(--font-jakarta)' }}>✕</button>
                               </div>
                             </div>
@@ -819,7 +763,7 @@ export default function StudentBinder() {
         )}
       </main>
 
-      {capture && <Capture studentId={studentId} mode={capture} folderId={folderId} onClose={() => setCapture(null)} onSaved={rows => setResources(prev => [...(rows.filter(r => r.folder_id === folderId) as Resource[]), ...prev])} />}
+      {capture && <Capture studentId={studentId} folderId={folderId} during={rec?.folderId === folderId ? rec.title : undefined} onClose={() => setCapture(false)} onSaved={rows => setResources(prev => [...(rows.filter(r => r.folder_id === folderId) as Resource[]), ...prev])} />}
 
       {/* Upload Modal */}
       {showUpload && (

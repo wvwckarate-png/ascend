@@ -1,17 +1,22 @@
 import { supabase } from './supabase';
+import { importLecture } from './lectureEngine';
+import { shrinkPhoto } from './shrinkPhoto';
 
 // Uploads one class file into an exam folder and returns the saved row. The kind is worked out from the file itself,
-// so several files can be dropped at once. Slides, images and audio also get their text pulled out for the AI.
+// so several files can be dropped at once. Slides and images also get their text pulled out for the AI.
 const BY_EXT: Record<string, string> = { pdf: 'pdf', pptx: 'pptx', ppt: 'pptx', mp3: 'audio', m4a: 'audio', wav: 'audio', ogg: 'audio', webm: 'audio', heic: 'image', png: 'image', jpg: 'image', jpeg: 'image', webp: 'image' };
 
 export function resourceTypeOf(fileName: string): string | null {
   return BY_EXT[(fileName.split('.').pop() || '').toLowerCase()] || null;
 }
 
-export async function uploadResourceFile({ file, studentId, folderId, name, oldExam = false }: { file: File; studentId: string; folderId: string; name?: string; oldExam?: boolean }) {
-  const type = resourceTypeOf(file.name);
+export async function uploadResourceFile({ file: picked, studentId, folderId, name, oldExam = false }: { file: File; studentId: string; folderId: string; name?: string; oldExam?: boolean }) {
+  const type = resourceTypeOf(picked.name);
   if (!type) throw new Error('this kind of file isn’t supported');
-  const title = (name || file.name.replace(/\.[^/.]+$/, '')).trim() || 'Untitled';
+  const title = (name || picked.name.replace(/\.[^/.]+$/, '')).trim() || 'Untitled';
+  // Recordings of any length are cut into pieces, uploaded and written out in the background.
+  if (type === 'audio') return importLecture({ file: picked, studentId, folderId, title, oldExam });
+  const file = type === 'image' ? await shrinkPhoto(picked) : picked;
   const ext = file.name.split('.').pop();
   const path = `${studentId}/${folderId}/${Date.now()}_${title.replace(/[^a-zA-Z0-9-_]/g, '_')}.${ext}`;
   const { error: uploadError } = await supabase.storage.from('resources').upload(path, file, { upsert: false });
@@ -20,11 +25,7 @@ export async function uploadResourceFile({ file, studentId, folderId, name, oldE
 
   let transcript: string | null = null;
   try {
-    if (type === 'audio') {
-      // Already in storage: the server reads it from there (lecture audio is far bigger than the request size limit).
-      const res = await fetch('/api/transcribe-audio', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url: storageUrl, name: file.name }) });
-      transcript = (await res.json())?.transcript || null;
-    } else if (type === 'image' || type === 'pptx') {
+    if (type === 'image' || type === 'pptx') {
       const form = new FormData(); form.append('file', file);
       const res = await fetch(type === 'image' ? '/api/extract-image-text' : '/api/extract-pptx-text', { method: 'POST', body: form });
       transcript = (await res.json())?.transcript || null;

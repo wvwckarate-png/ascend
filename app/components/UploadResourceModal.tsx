@@ -1,6 +1,7 @@
 'use client';
 import { useState, useEffect, useRef } from 'react';
 import { supabase } from '../../lib/supabase';
+import { uploadResourceFile } from '../../lib/uploadResource';
 import OldExamToggle from './OldExamToggle';
 
 type Props = {
@@ -217,6 +218,12 @@ export default function UploadResourceModal({ student, onClose, onSaved }: Props
     setUploading(true); setError('');
     try {
       let storageUrl: string | null = null;
+      if (file && resType === 'audio') {
+        await uploadResourceFile({ file, studentId: student, folderId, name: fileName, oldExam });
+        setSaved(true);
+        setTimeout(() => { onSaved?.(); onClose(); }, 900);
+        return;
+      }
       if (file && !isGdoc) {
         const ext      = file.name.split('.').pop();
         const safeName = fileName.trim().replace(/[^a-zA-Z0-9-_]/g, '_');
@@ -228,20 +235,6 @@ export default function UploadResourceModal({ student, onClose, onSaved }: Props
         if (uploadError) throw new Error(uploadError.message);
         const { data: urlData } = supabase.storage.from('resources').getPublicUrl(path);
         storageUrl = urlData.publicUrl;
-
-        // Same as the class-folder uploader: lecture audio gets transcribed so it can feed study guides and flashcards.
-        if (resType === 'audio') {
-          try {
-            const tr = await fetch('/api/transcribe-audio', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url: storageUrl, name: file.name }) });
-            const td = await tr.json();
-            if (td.transcript) {
-              await supabase.from('resources').insert({ folder_id: folderId, is_old_exam: oldExam, file_name: fileName.trim(), file_type: 'audio', storage_url: storageUrl, transcript: td.transcript });
-              setSaved(true);
-              setTimeout(() => { onSaved?.(); onClose(); }, 900);
-              return;
-            }
-          } catch { /* fall through: save the audio without a transcript */ }
-        }
       } else if (resType === 'link' && fileLink.trim()) {
         const isYouTube = fileLink.includes('youtube.com') || fileLink.includes('youtu.be');
         if (isYouTube) {

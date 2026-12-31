@@ -2,6 +2,8 @@
 import Link from 'next/link';
 import { useState, useEffect, useRef } from 'react';
 import { useRouter, useParams } from 'next/navigation';
+import { MeetingTimes } from '../../../components/MeetingTimes';
+import { RecordButton, classPlace } from '../../../components/LectureRecorder';
 import TabBar from '../../../components/TabBar';
 import { supabase } from '../../../../lib/supabase';
 import { createNudges } from '../../../../lib/examNudges';
@@ -32,7 +34,7 @@ function classLabel(name: string) {
   return name.slice(0, 3).toUpperCase();
 }
 
-type ClassRow   = { id: string; name: string; semester: string; professor: string; notes: string | null; grading_schema: Record<string, number> | null; };
+type ClassRow   = { id: string; name: string; semester: string; professor: string; notes: string | null; class_time?: string | null; grading_schema: Record<string, number> | null; };
 type Folder     = { id: string; name: string; exam_date: string | null; created_at: string; };
 type ParsedExam = { name: string; date: string | null; };
 type Grade      = { id: string; category: string; item_name: string; score: number; max_score: number; };
@@ -65,6 +67,7 @@ export default function StudentClassBinder() {
   const [editName,      setEditName]      = useState('');
   const [editSemester,  setEditSemester]  = useState('');
   const [editProfessor, setEditProfessor] = useState('');
+  const [editTimes,     setEditTimes]     = useState('');
   const [editSaving,    setEditSaving]    = useState(false);
   const [showDelete,    setShowDelete]    = useState(false);
   const [deleting,      setDeleting]      = useState(false);
@@ -84,7 +87,7 @@ export default function StudentClassBinder() {
 
   useEffect(() => {
     const load = async () => {
-      const { data: classData } = await supabase.from('classes').select('id, name, semester, professor, notes, grading_schema').eq('id', classId).single();
+      const { data: classData } = await supabase.from('classes').select('id, name, semester, professor, notes, class_time, grading_schema').eq('id', classId).single();
       if (classData) { setCls(classData); setNotes(classData.notes || ''); }
       const [{ data: folderData }, { data: gradeData }] = await Promise.all([
         supabase.from('exam_folders').select('id, name, exam_date, created_at').eq('class_id', classId).order('exam_date', { ascending: true }),
@@ -95,6 +98,9 @@ export default function StudentClassBinder() {
       setLoading(false);
     };
     load();
+    // A lecture recorded for a class with no exam folder makes one.
+    const refresh = async () => { const { data } = await supabase.from('exam_folders').select('id, name, exam_date, created_at').eq('class_id', classId).order('exam_date', { ascending: true }); if (Array.isArray(data)) setFolders(data); };
+    window.addEventListener('ascend:lecture-changed', refresh); return () => window.removeEventListener('ascend:lecture-changed', refresh);
   }, [classId]);
 
   const openEdit = () => {
@@ -102,6 +108,7 @@ export default function StudentClassBinder() {
     setEditName(cls.name);
     setEditSemester(cls.semester || '');
     setEditProfessor(cls.professor || '');
+    setEditTimes(cls.class_time || '');
     setShowEdit(true);
   };
 
@@ -112,8 +119,9 @@ export default function StudentClassBinder() {
       name: editName.trim(),
       semester: editSemester.trim() || null,
       professor: editProfessor.trim() || null,
+      class_time: editTimes || null,
     }).eq('id', classId);
-    setCls(prev => prev ? { ...prev, name: editName.trim(), semester: editSemester.trim(), professor: editProfessor.trim() } : prev);
+    setCls(prev => prev ? { ...prev, name: editName.trim(), semester: editSemester.trim(), professor: editProfessor.trim(), class_time: editTimes || null } : prev);
     setShowEdit(false);
     setEditSaving(false);
   };
@@ -296,6 +304,8 @@ export default function StudentClassBinder() {
             </div>
           </div>
         )}
+
+        {cls && !loading && <div style={{ marginBottom: 20 }}><RecordButton label="Record today’s lecture" place={classPlace(studentId, cls, folders.map(f => ({ ...f, class_id: classId })))} /></div>}
 
         {cls && (
           <div style={{ background: '#FFFFFF', border: '1.5px solid #E8E5F0', borderRadius: 14, padding: '14px 16px', marginBottom: 20, boxShadow: '0 1px 6px rgba(29,27,38,0.06)' }}>
@@ -512,7 +522,7 @@ export default function StudentClassBinder() {
       {/* ── EDIT CLASS MODAL ── */}
       {showEdit && (
         <div onClick={e => { if (e.target === e.currentTarget) setShowEdit(false); }} style={{ position: 'fixed', inset: 0, background: 'rgba(29,27,38,0.5)', backdropFilter: 'blur(4px)', zIndex: 200, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '20px' }}>
-          <div style={{ background: '#FFFFFF', borderRadius: 22, padding: '28px 24px', width: '100%', maxWidth: 480, boxShadow: '0 8px 40px rgba(29,27,38,0.18)' }}>
+          <div style={{ background: '#FFFFFF', borderRadius: 22, padding: '28px 24px', width: '100%', maxWidth: 480, maxHeight: '90vh', overflowY: 'auto', boxShadow: '0 8px 40px rgba(29,27,38,0.18)' }}>
             <div style={{ fontSize: 20, fontWeight: 800, color: '#1D1B26', marginBottom: 20 }}>Edit Class</div>
             <div style={{ marginBottom: 14 }}>
               <label style={{ fontSize: 10, fontWeight: 700, letterSpacing: 1.5, textTransform: 'uppercase' as const, color: '#9E9BB0', marginBottom: 6, display: 'block' }}>Class Name</label>
@@ -525,6 +535,10 @@ export default function StudentClassBinder() {
             <div style={{ marginBottom: 24 }}>
               <label style={{ fontSize: 10, fontWeight: 700, letterSpacing: 1.5, textTransform: 'uppercase' as const, color: '#9E9BB0', marginBottom: 6, display: 'block' }}>Instructor (optional)</label>
               <input value={editProfessor} onChange={e => setEditProfessor(e.target.value)} placeholder="e.g. Dr. Smith" style={inputStyle} />
+            </div>
+            <div style={{ marginBottom: 24 }}>
+              <label style={{ fontSize: 10, fontWeight: 700, letterSpacing: 1.5, textTransform: 'uppercase' as const, color: '#9E9BB0', marginBottom: 8, display: 'block' }}>Class Times (optional)</label>
+              <MeetingTimes value={editTimes} onChange={setEditTimes} />
             </div>
             <div style={{ display: 'flex', gap: 10 }}>
               <button onClick={() => setShowEdit(false)} style={{ flex: 1, padding: '13px', borderRadius: 12, border: '1.5px solid #E8E5F0', background: 'transparent', color: '#6B6880', fontFamily: 'var(--font-jakarta)', fontSize: 13, fontWeight: 700, cursor: 'pointer' }}>Cancel</button>

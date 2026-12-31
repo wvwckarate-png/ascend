@@ -51,8 +51,10 @@ h.run('personalize', async () => {
     await page.close();
 
     // ── class order ──
-    page = await h.newPage({ width: 430, height: 1400 }); classMocks(page, s); await h.go(page, `/${s}`);
-    let t = await h.text(page);
+    page = await h.newPage({ width: 430, height: 1900 }); classMocks(page, s); await h.go(page, `/${s}`);
+    // the class list only: the Record a lecture card at the top names every class too
+    const list = () => page.evaluate(() => document.body.innerText.replace(document.querySelector('[data-record-home]')?.innerText || '', ''));
+    let t = await list();
     h.check(`${s}: home shows four classes and a Reorder button`, /Anatomy/.test(t) && /Dance/.test(t) && !/Ethics/.test(t) && /Reorder/.test(t));
     const q = page.t;
     await h.clickText(page, 'Reorder', { tag: 'button', exact: true }); await h.sleep(300); t = await h.text(page);
@@ -72,7 +74,7 @@ h.run('personalize', async () => {
     const order = await cardOrder(page);
     h.check(`${s}: dragging a card re-orders and saves`, order.startsWith('c5,') && order.split(',').length === 5 && w.length === 5 && w.find(x => x.query.includes('id=eq.c5'))?.body.sort_order === 0, `${order} ${w.length}`);
     h.check(`${s}: tapping a card while re-ordering does not open the class`, page.url().endsWith('/' + s));
-    await h.clickText(page, 'Done', { tag: 'button', exact: true }); await h.sleep(300); t = await h.text(page);
+    await h.clickText(page, 'Done', { tag: 'button', exact: true }); await h.sleep(300); t = await list();
     h.check(`${s}: Done leaves reorder mode with the new order on top`, /My Classes/i.test(t) && /Ethics/.test(t) && (await cardOrder(page)) === '' && t.indexOf('Ethics') < t.indexOf('Biochem'));
     const classGet = []; page.on('request', r => { if (r.url().includes('/rest/v1/classes') && r.method() === 'GET') classGet.push(r.url()); });
     await page.reload({ waitUntil: 'networkidle2' }); await h.sleep(800);

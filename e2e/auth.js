@@ -80,7 +80,7 @@ h.run('auth', async () => {
 
   // ── the server refuses anyone who is not signed in (real calls, no sign-in) ──
   const post = (path, body, headers = {}) => fetch(h.BASE + path, { method: 'POST', headers: { origin: h.BASE, 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) }).then(r => r.status);
-  for (const path of ['/api/generate-study-guide', '/api/check-resource', '/api/transcribe-audio', '/api/extract-image-text', '/api/extract-pptx-text', '/api/fetch-youtube-transcript', '/api/parse-syllabus', '/api/export-pdf'])
+  for (const path of ['/api/generate-study-guide', '/api/check-resource', '/api/lecture', '/api/extract-image-text', '/api/extract-pptx-text', '/api/fetch-youtube-transcript', '/api/parse-syllabus', '/api/export-pdf'])
     h.check(`server: ${path} refuses a caller who is not signed in`, (await post(path, {})) === 401);
   h.check('server: daily progress refuses a caller who is not signed in', (await post('/api/study-days', { student: 'matthew' })) === 401);
   h.check('server: a made-up sign-in token is refused', (await post('/api/study-days', { student: 'matthew' }, { authorization: 'Bearer not-a-real-token' })) === 401 && (await post('/api/admin/accounts', { action: 'list' }, { authorization: 'Bearer not-a-real-token' })) === 401);

@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { useState, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import TabBar from '../components/TabBar';
+import { RecordClasses } from '../components/LectureRecorder';
 import UploadResourceModal from '../components/UploadResourceModal';
 import TodayPlan from '../components/TodayPlan';
 import ExamFollowUp from '../components/ExamFollowUp';
@@ -357,6 +358,8 @@ setLoading(false);
             </div>
           </div>
         ))}
+
+        <RecordClasses studentId={studentId} />
 
         {/* ── TODAY'S PLAN ── */}
         {!loading && <TodayPlan studentId={studentId} todayStr={todayStr} tasks={tasks} exams={exams} onToggleTask={id => { const t = tasks.find(x => x.id === id); if (t) toggleTask(t); }} />}

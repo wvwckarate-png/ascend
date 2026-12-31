@@ -37,6 +37,7 @@ async function newPage({ width = 430, height = 900, device, signedOut = false } 
   const CORS = { 'access-control-allow-origin': '*', 'content-type': 'application/json' };
   page.on('request', req => {
     const u = req.url(); const m = req.method();
+    if (t.offline && m !== 'OPTIONS') return req.abort('internetdisconnected');
     if (u.includes(SB) && m === 'OPTIONS') return req.continue();
     if (u.includes(SB) && u.includes('/rest/v1/') && m !== 'GET' && m !== 'HEAD') {
       let body = null; try { body = JSON.parse(req.postData() || 'null'); } catch {}
@@ -67,7 +68,8 @@ async function newPage({ width = 430, height = 900, device, signedOut = false } 
       }
     }
     if (u.includes(SB) && u.includes('/storage/v1/') && m !== 'GET') {
-      t.writes.push({ method: m, table: 'storage', query: u.split('/storage/v1/')[1].slice(0, 80), body: null });
+      if (u.includes('/object/list/') && t.storageList) return req.respond({ status: 200, headers: CORS, body: JSON.stringify(t.storageList) });
+      t.writes.push({ method: m, table: 'storage', files: m === 'DELETE' ? req.postData() : undefined, query: u.split('/storage/v1/')[1].slice(0, 200), body: null });
       return req.respond({ status: 200, headers: CORS, body: JSON.stringify({ Key: 'mock', Id: 'mock' }) });
     }
     if (u.startsWith(BASE + '/api/') && m !== 'GET') {

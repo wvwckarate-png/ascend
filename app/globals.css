@@ -47,3 +47,7 @@ body {
 input, select, textarea, button {
   font-family: var(--font-jakarta), system-ui, sans-serif;
 }
+/* The red dot while a lecture is being recorded */
+@keyframes rec-pulse { 50% { opacity: 0.35; } }
+.rec-dot { animation: rec-pulse 1.6s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .rec-dot { animation: none; } }

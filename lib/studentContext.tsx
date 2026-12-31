@@ -3,6 +3,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 import type { StudentInfo } from './students';
 import { THEMES, themeVars, isThemeName, type ThemeName } from './theme';
 import { supabase } from './supabase';
+import { LectureBar } from '../app/components/LectureRecorder';
 import { accountState, homeFor, installApiAuth } from './supabaseAuth';
 
 type Ctx = { student: StudentInfo; theme: ThemeName; setTheme: (t: ThemeName) => Promise<boolean> };
@@ -40,7 +41,7 @@ export function StudentShell({ student, initialTheme, children }: { student: Stu
   return (
     <StudentContext.Provider value={value}>
       <div style={themeVars(THEMES[theme])}>
-        {door === 'open' ? children : (
+        {door === 'open' ? <>{children}<LectureBar studentId={student.id} /></> : (
           <div data-door={door} style={{ minHeight: '100vh', background: '#FAFAF8', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 12, padding: 24, textAlign: 'center' }}>
             {door === 'unreachable' && (
               <>

@@ -1,4 +1,4 @@
-// Reminders switch, fast capture (photos + lecture recording) and the install prompt.
+// Reminders switch, fast photo capture and the install prompt. (Lecture recording: lecture.js)
 const h = require('./lib');
 const path = require('path'); const fs = require('fs'); const os = require('os');
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
@@ -8,7 +8,6 @@ function mocks(page, s) {
   page.t.mocks.exam_folders = q => { const all = [{ id: 'f-old', class_id: 'c1', name: 'Exam 1', exam_date: '2026-09-01' }, { id: 'f-far', class_id: 'c2', name: 'Final', exam_date: '2027-05-01' }, { id: 'f-next', class_id: 'c1', name: 'Exam 2', exam_date: '2026-12-20' }]; const id = (q.get('id') || '').replace('eq.', ''); return id ? all.filter(f => f.id === id) : all; };
   page.t.apiMocks['/api/study-days'] = { json: { days: [] } };
   page.t.apiMocks['/api/extract-image-text'] = { json: { transcript: 'text read from the photo' } };
-  page.t.apiMocks['/api/transcribe-audio'] = { json: { transcript: 'the lecture, written out' } };
 }
 const plus = page => page.evaluate(() => [...document.querySelectorAll('button')].find(b => b.querySelector('svg line[x1="10"]'))?.click());
 
@@ -18,7 +17,7 @@ h.run('app', async () => {
     let page = await h.newPage({ width: 430, height: 1000 }); await h.fakeClock(page, '2026-11-16T10:00:00-05:00'); mocks(page, s);
     await h.go(page, `/${s}`, 1500); await plus(page); await h.sleep(400);
     let t = await h.text(page);
-    h.check(`${s}: the + button offers Snap a photo and Record lecture above Quick Add Task`, /Snap a photo/.test(t) && /Record lecture/.test(t) && /Quick Add Task/.test(t));
+    h.check(`${s}: the + button offers Record a lecture and Snap a photo above Quick Add Task`, /Snap a photo/.test(t) && /Record a lecture/.test(t) && /Quick Add Task/.test(t));
     await page.click('[data-capture-open="photo"]'); await h.sleep(700);
     const dest = await page.$eval('[data-capture] select', e => `${e.value}|${e.options[e.selectedIndex].text}`);
     h.check(`${s}: photos default to the next exam coming up, not a past or far-off one`, dest === 'f-next|BIO 115 · Exam 2', dest);
@@ -50,28 +49,11 @@ h.run('app', async () => {
     // ── from an exam page: lands on the grey shelf ──
     page = await h.newPage({ width: 430, height: 1200 }); mocks(page, s); await h.go(page, `/${s}/classes/c1/f-old`, 1300);
     await page.click('[data-shelf="class"] [data-capture-open="photo"]'); await h.sleep(600);
-    h.check(`${s}: on an exam page, capture is filed under that exam`, (await page.$eval('[data-capture] select', e => e.value)) === 'f-old');
+    h.check(`${s}: on an exam page, a photo goes to that exam without asking`, !(await page.$('[data-capture] select')));
     await (await page.$('[data-capture] input[type=file]')).uploadFile(img('board.png')); await h.sleep(300);
     await page.evaluate(() => [...document.querySelectorAll('[data-capture] button')].find(b => /^Save 1 photo$/.test(b.innerText)).click()); await h.sleep(3200);
     h.check(`${s}: the new photo appears on the From class shelf straight away`, (await page.$$('[data-shelf="class"] [data-file-card]')).length === 1 && /1 file you uploaded/.test(await page.$eval('[data-shelf="class"]', e => e.innerText)));
-    await page.close();
-
-    // ── recording ──
-    page = await h.newPage({ width: 430, height: 1000 }); await h.fakeClock(page, '2026-11-16T10:00:00-05:00'); mocks(page, s);
-    await h.go(page, `/${s}`, 1500); await plus(page); await h.sleep(400); await page.click('[data-capture-open="record"]'); await h.sleep(600);
-    h.check(`${s}: recorder starts idle with a clear limit`, (await page.$eval('[data-recorder]', e => e.dataset.recorder)) === 'idle' && /hour and a half/.test(await h.text(page)));
-    await h.clickText(page, 'Start recording', { tag: 'button' }); await h.sleep(6500);
-    const live = await page.$eval('[data-recorder]', e => `${e.dataset.recorder}|${e.innerText.replace(/\n/g, ' ')}`);
-    h.check(`${s}: recording shows a running clock and how to get good audio`, /^recording\|0:0[4-9]/.test(live) && /Keep Ascend open/.test(live), live);
-    await h.clickText(page, 'Stop', { tag: 'button', exact: true }); await h.sleep(900);
-    const nm = await page.$eval('input[aria-label="Recording name"]', e => e.value).catch(() => '');
-    h.check(`${s}: stopping gives a named recording ready to save`, (await page.$eval('[data-recorder]', e => e.dataset.recorder)) === 'ready' && /^Lecture recording Nov 16, 10:0\d AM$/.test(nm), nm);
-    await page.$eval('input[aria-label="Recording name"]', e => e.select()); await page.type('input[aria-label="Recording name"]', 'Lecture 12 buffers');
-    page.t.writes.length = 0; page.t.apiCalls.length = 0;
-    await h.clickText(page, 'Save recording', { tag: 'button' }); await h.sleep(3000);
-    const rp = page.t.writes.find(x => x.table === 'resources' && x.method === 'POST'), rs = page.t.writes.find(x => x.table === 'storage'), tc = page.t.apiCalls.find(c => c.path === '/api/transcribe-audio');
-    h.check(`${s}: the recording is stored, transcribed from storage, and saved as an audio class file`, rs && rs.query.includes(`resources/${s}/f-next/`) && /\.(webm|m4a|ogg)$/.test(rs.query.split('?')[0]) && tc && /storage\/v1\/object\/public\/resources/.test(tc.bodyText) && rp && rp.body.file_type === 'audio' && rp.body.file_name === 'Lecture 12 buffers' && rp.body.transcript === 'the lecture, written out' && rp.body.folder_id === 'f-next', JSON.stringify({ rs: rs && rs.query, rp: rp && rp.body }).slice(0, 400));
-    h.check(`${s}: recorder leaves no errors and lets go of the microphone`, page.t.errors.length === 0, page.t.errors.join('|'));
+    h.check(`${s}: and it was filed there`, page.t.writes.find(x => x.table === 'resources' && x.method === 'POST')?.body.folder_id === 'f-old');
     await page.close();
 
     // no exam folders yet

@@ -6,6 +6,7 @@ import TabBar from '../../components/TabBar';
 import { supabase } from '../../../lib/supabase';
 import { useStudent } from '../../../lib/studentContext';
 import { FileCard, FileRow, MadeCard, PaperMark, AscendMark, UpArrow, PAPER, kindName, type MadeKind } from '../../components/ResourceLooks';
+import { isLecture } from '../../../lib/lecture';
 import { noteRecent, readRecent, type RecentItem } from '../../../lib/recent';
 import { uploadResourceFile, resourceTypeOf } from '../../../lib/uploadResource';
 
@@ -50,7 +51,7 @@ export default function LibraryPage() {
     ]);
     const list = <T,>(r: { data: unknown }) => (Array.isArray(r.data) ? r.data as T[] : []);
     const all: Item[] = [
-      ...list<{ id: string; file_name: string; file_type: string; storage_url: string | null; created_at: string; is_old_exam: boolean; folder_id: string }>(res).map(r => ({ key: 'file-' + r.id, id: r.id, made: false, kind: r.file_type, title: r.file_name, meta: `Uploaded ${day(r.created_at)}${r.is_old_exam ? ' · old exam' : ''}`, folderId: r.folder_id, href: r.storage_url || '', action: 'Open', created: r.created_at, oldExam: !!r.is_old_exam, search: `${r.file_name} ${kindName(r.file_type)} ${r.is_old_exam ? 'old exam' : ''}` })),
+      ...list<{ id: string; file_name: string; file_type: string; storage_url: string | null; created_at: string; is_old_exam: boolean; folder_id: string }>(res).map(r => ({ key: 'file-' + r.id, id: r.id, made: false, kind: r.file_type, title: r.file_name, meta: `Uploaded ${day(r.created_at)}${r.is_old_exam ? ' · old exam' : ''}`, folderId: r.folder_id, href: isLecture(r.storage_url) ? `/${studentId}/lecture/${r.id}` : r.storage_url || '', action: 'Open', created: r.created_at, oldExam: !!r.is_old_exam, search: `${r.file_name} ${kindName(r.file_type)} ${r.is_old_exam ? 'old exam' : ''}` })),
       ...list<{ id: string; title: string; created_at: string; folder_id: string | null }>(guides).map(g => ({ key: 'guide-' + g.id, id: g.id, made: true, kind: 'guide', title: g.title, meta: day(g.created_at), folderId: g.folder_id, href: `/${studentId}/study?guideId=${g.id}`, action: 'Open', created: g.created_at, search: `${g.title} study guide` })),
       ...list<{ id: string; title: string; card_count: number; created_at: string; folder_id: string | null }>(decks).map(d => ({ key: 'deck-' + d.id, id: d.id, made: true, kind: 'deck', title: d.title, label: `Flashcards · ${d.card_count}`, meta: day(d.created_at), folderId: d.folder_id, href: `/${studentId}/flashcards?deckId=${d.id}`, action: 'Study', created: d.created_at, search: `${d.title} flashcards deck` })),
       ...list<{ id: string; title: string; status: string; score: number | null; created_at: string; folder_id: string | null }>(exams).map(e => ({ key: 'exam-' + e.id, id: e.id, made: true, kind: 'exam', title: e.title, label: e.status === 'completed' ? `Practice exam · ${e.score ?? 0}%` : 'Practice exam · in progress', meta: day(e.created_at), folderId: e.folder_id, href: `/${studentId}/practice-exam?examId=${e.id}`, action: e.status === 'completed' ? 'Review' : 'Continue', created: e.created_at, search: `${e.title} practice exam` })),
@@ -78,7 +79,7 @@ export default function LibraryPage() {
     const item: RecentItem = 'sub' in i ? i : { key: i.key, made: i.made, kind: i.kind, title: i.title, sub: sub || '', href: i.href };
     if (!item.href) return;
     noteRecent(studentId, item); setRecent(readRecent(studentId));
-    if (item.made) router.push(item.href); else window.open(item.href, '_blank', 'noopener');
+    if (item.href.startsWith('/')) router.push(item.href); else window.open(item.href, '_blank', 'noopener');
   };
   const move = async (item: Item, to: string) => {
     setMoveError('');

@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { supabase } from '../../../lib/supabase';
+import { MeetingTimes } from '../../components/MeetingTimes';
 import TabBar from '../../components/TabBar';
 import { useStudent } from '../../../lib/studentContext';
 import { ACCENT as color, ACCENT_LIGHT as light, alpha } from '../../../lib/theme';
@@ -50,7 +51,6 @@ function getRelevantSemesters(): string[] {
 }
 const SEMESTERS = getRelevantSemesters();
 const CLASS_FORMATS = ['In Person','Online','Hybrid'];
-const CLASS_DAYS = ['Mon/Wed/Fri','Tue/Thu','Mon/Wed','Once a Week','Asynchronous','Other'];
 
 const labelStyle = { fontSize: 10, fontWeight: 700, letterSpacing: 1.5, textTransform: 'uppercase' as const, color: '#9E9BB0', marginBottom: 6, display: 'block' };
 const inputStyle = { width: '100%', padding: '11px 13px', border: '1.5px solid #E8E5F0', borderRadius: 10, fontFamily: 'var(--font-jakarta)', fontSize: 14, color: '#1D1B26', background: '#FAFAF8', outline: 'none' };
@@ -251,11 +251,8 @@ export default function StudentAddClass() {
               </div>
             </div>
             <div style={cardStyle}>
-              <label style={labelStyle}>Class Days <span style={{ color: '#9E9BB0', fontWeight: 400, textTransform: 'none', letterSpacing: 0 }}>(optional)</span></label>
-              <select value={classDays} onChange={e => setClassDays(e.target.value)} style={inputStyle}>
-                <option value="">Select class days</option>
-                {CLASS_DAYS.map(d => <option key={d} value={d}>{d}</option>)}
-              </select>
+              <label style={labelStyle}>Class Times <span style={{ color: '#9E9BB0', fontWeight: 400, textTransform: 'none', letterSpacing: 0 }}>(optional, so Ascend knows which lecture you&apos;re in)</span></label>
+              <MeetingTimes value={classDays} onChange={setClassDays} />
             </div>
             <div style={cardStyle}>
               <label style={labelStyle}>Class Format <span style={{ color: '#9E9BB0', fontWeight: 400, textTransform: 'none', letterSpacing: 0 }}>(optional)</span></label>

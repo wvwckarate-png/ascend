@@ -1,6 +1,7 @@
 // Turns what a student uploaded (library files, transcripts, files attached in the generator) into the content blocks
 // Claude reads. Shared by the generate route and the quality-check route so both see exactly the same material.
 import { isAudioFile } from './recordings';
+import { splitLecture } from './lecture';
 import { writeFile, unlink } from 'fs/promises';
 import { tmpdir } from 'os';
 import { join } from 'path';
@@ -162,9 +163,11 @@ export async function buildMaterials(formData: FormData, opts: { slideImages: bo
   let imageContextAdded = false;
 
   for (const t of transcripts) {
-    const label = t.kind && KIND_LABEL[t.kind] ? ` (${KIND_LABEL[t.kind]})` : '';
+    // A lecture that has been organized is studied from its notes: corrected terms, by topic, with what the professor stressed.
+    const { notes } = splitLecture(t.text);
+    const label = notes ? ' (notes organized from a recording of the professor\u2019s lecture; \u201cWhat the professor stressed\u201d is strong evidence of what will be tested)' : t.kind && KIND_LABEL[t.kind] ? ` (${KIND_LABEL[t.kind]})` : '';
     if (t.oldExam) content.push({ type: 'text', text: oldExamNote(t.name) });
-    content.push({ type: 'text', text: `--- Resource${label}: ${t.name} ---\n${t.text}\n--- End of resource ---` });
+    content.push({ type: 'text', text: `--- Resource${label}: ${t.name} ---\n${notes || t.text}\n--- End of resource ---` });
   }
 
   for (const file of allFiles) {
